@@ -127,3 +127,16 @@ Sentry's "release health" needs sessions, and the app keeps them off on purpose 
 - `GET /api/errors/user/<app user id>` is admin only. For a viewer, or when the lookup fails, the card is simply not shown.
 - Signed-out reports are counted under a device hash and can't be tied to an account. Ignored issues are left out.
 - Only app 1.6.0+ reports here, so "None recorded" does not clear an older version.
+
+### Weekly digest email (0131)
+
+- Every Monday at 14:05 UTC (9:05 am Eastern in winter) pg_cron `err-digest` calls `err_digest_tick()`, which calls `/api/cron/error-digest` the same way `err_watch_tick` calls the watch (the `capi_trial_engaged_url` / `_secret` Vault secrets with the route name swapped).
+- The email (`buildErrorDigest` in `src/lib/errors/digest.ts`, sent with `sendOperationalAlert`, subject `[dash] Errors this week: ...`):
+  - reports this week against the week before, new issues, issues that came back;
+  - crash-free users per reporting version (7 days, and since yesterday);
+  - the five biggest issues of the week;
+  - new this week, came back, and the dashboard server's failing routes and crons;
+  - whether reporting works (self-test, store reports yesterday, silence).
+- Production only (store phones and the server), like the alerts. Ignored issues and test-build-only issues are left out.
+- Sent once per ISO week: the send is recorded in `err_alerts_sent` as `errors:digest` + `2026-W50`, after the mail went out, so a failed send is retried by the next call.
+- `GET /api/cron/error-digest?dry=1` (cron secret) returns the subject and text without sending or recording. `?force=1` sends again in the same week.
