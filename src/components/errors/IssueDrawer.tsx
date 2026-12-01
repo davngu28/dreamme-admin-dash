@@ -14,8 +14,9 @@ import { controlStyle } from "../competitor-ads/parts";
 import type { DailyRow, EventRow, IssueRow } from "@/lib/errors/store";
 import type { ExceptionValue, Frame } from "@/lib/errors/event";
 import { isBundleFrame } from "@/lib/errors/frames";
-import { statusNote, type StatusAction } from "@/lib/errors/view";
+import { statusNote, type StatusAction, type TagRow } from "@/lib/errors/view";
 import { IssueActions } from "./IssueActions";
+import { TagBars } from "./TagBars";
 import { ago, Bars, Flag, n, PLATFORM_LABEL, shortRelease, when } from "./shared";
 
 interface Detail {
@@ -23,6 +24,8 @@ interface Detail {
   /** Newest app version known; "resolve in next version" waits for a newer one. */
   newestVersion?: string | null;
   daily: DailyRow[];
+  /** Every event counted by release, OS and device (empty before migration 0129). */
+  tags?: TagRow[];
   samples: Omit<EventRow, "payload" | "symbolicated">[];
   event: EventRow | null;
   symbolicated: { exceptions: (ExceptionValue & { frames: (Frame & { resolved?: boolean })[] })[]; resolvedFrames: number; missing: string[] } | null;
@@ -175,6 +178,7 @@ export function IssueDrawer({ issueId, onClose, onChanged }: { issueId: number |
   };
 
   const issue = d?.issue;
+  const server = issue?.platform === "node";
   const days = React.useMemo(() => {
     if (!d) return { series: [] as number[], releases: [] as { release: string; events: number }[] };
     const now = Date.now();
@@ -231,20 +235,27 @@ export function IssueDrawer({ issueId, onClose, onChanged }: { issueId: number |
 
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: 16, marginTop: 22 }}>
               <Fact label="Events" value={n(issue.event_count)} />
-              <Fact label="Users" value={n(issue.user_count)} />
+              {!server && <Fact label="Users" value={n(issue.user_count)} />}
               <Fact label="First seen" value={ago(issue.first_seen)} sub={shortRelease(issue.first_release)} />
               <Fact label="Last seen" value={ago(issue.last_seen)} sub={shortRelease(issue.last_release)} />
             </div>
 
             {section("Last 30 days")}
             <Bars values={days.series} width={700} height={56} fluid />
-            <div style={{ display: "flex", gap: 16, flexWrap: "wrap", marginTop: 10, font: "400 12.5px var(--font-ui)", color: "var(--ink-2)", fontVariantNumeric: "tabular-nums" }}>
-              {days.releases.slice(0, 6).map((r) => (
-                <span key={r.release}>
-                  {shortRelease(r.release || null)}: {n(r.events)}
-                </span>
-              ))}
-            </div>
+            {(d.tags?.length ?? 0) > 0 ? (
+              <>
+                {section("Where it happens")}
+                <TagBars tags={d.tags ?? []} server={server} />
+              </>
+            ) : (
+              <div style={{ display: "flex", gap: 16, flexWrap: "wrap", marginTop: 10, font: "400 12.5px var(--font-ui)", color: "var(--ink-2)", fontVariantNumeric: "tabular-nums" }}>
+                {days.releases.slice(0, 6).map((r) => (
+                  <span key={r.release}>
+                    {shortRelease(r.release || null)}: {n(r.events)}
+                  </span>
+                ))}
+              </div>
+            )}
 
             {d.event ? (
               <>
@@ -313,11 +324,11 @@ export function IssueDrawer({ issueId, onClose, onChanged }: { issueId: number |
                   </>
                 )}
 
-                {section("Device and app")}
+                {section(server ? "Deploy" : "Device and app")}
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 14 }}>
-                  <Fact label="Device" value={d.event.device ?? "—"} />
-                  <Fact label="OS" value={d.event.os ?? "—"} />
-                  <Fact label="App" value={shortRelease(d.event.release)} sub={d.event.environment ?? undefined} />
+                  {!server && <Fact label="Device" value={d.event.device ?? "—"} />}
+                  {!server && <Fact label="OS" value={d.event.os ?? "—"} />}
+                  <Fact label={server ? "Commit" : "App"} value={shortRelease(d.event.release)} sub={d.event.environment ?? undefined} />
                   <Fact label="When" value={when(d.event.occurred_at)} sub={app.in_foreground === false ? "app in background" : app.in_foreground === true ? "app open" : undefined} />
                   {ota.update_id ? <Fact label="OTA update" value={String(ota.channel ?? "—")} sub={`${String(ota.update_id).slice(0, 8)}${ota.is_embedded_launch ? ", embedded" : ""}`} /> : null}
                   {d.event.user_id && (

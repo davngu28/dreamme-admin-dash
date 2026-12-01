@@ -111,3 +111,10 @@ Sentry's "release health" needs sessions, and the app keeps them off on purpose 
 - **Counts as production.** Server events add to the issue's `store_events` / `store_first_seen` / `store_last_seen` (read `store_*` as "production"), so the same alerts cover them. A new server issue alerts after one event (no users to count); an app issue still needs 3 users or 10 events.
 - **Errors tab:** a "Server" filter, the culprit is the route, Users shows a dash. "Resolve in next version" and "until N more users" are not offered.
 - **Not covered:** a cron that answers 200 with `{ ok: false }`, a function that is killed at its time limit, and Supabase edge functions (follow-up).
+
+### Per-issue breakdown by app version, OS and device (0129)
+
+- `err_events` keeps 15 samples per issue, so "which devices does this hit" could not be answered from it. `err_issue_tags(issue_id, key, value, events)` counts every event under `release`, `os` ("iOS 26.1") and `device` (the model, "iPhone17,2"), for every source, like `event_count`.
+- The migration fills `release` in exactly from `err_issue_daily` for issues that have no release rows yet. OS and device start counting from the migration on.
+- The issue drawer shows "Where it happens": the top five of each as bars with their share of events, the rest folded into "N more" (`tagBreakdown` in `view.ts`, `TagBars.tsx`). It replaces the old per-version line under the 30-day chart, which is kept only as the fallback before the migration.
+- A server issue shows one column, "Deploy" (the commit).

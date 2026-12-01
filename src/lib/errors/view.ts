@@ -127,6 +127,31 @@ export function buildIssueViews<T extends IssueLike>(issues: T[], daily: DailyLi
   });
 }
 
+/** Events per issue per release / os / device (err_issue_tags, migration 0129). */
+export interface TagRow {
+  key: string;
+  value: string;
+  events: number;
+}
+
+export interface TagBreakdown {
+  total: number;
+  /** Biggest first; `share` is of this key's total. */
+  top: { value: string; events: number; share: number }[];
+  /** Everything past the top rows, added up; null when there is none. */
+  other: { values: number; events: number; share: number } | null;
+}
+
+/** The top values of one tag key, with the rest folded into "other". */
+export function tagBreakdown(rows: TagRow[], key: string, limit = 5): TagBreakdown {
+  const mine = rows.filter((r) => r.key === key && r.events > 0).sort((a, b) => b.events - a.events || a.value.localeCompare(b.value));
+  const total = mine.reduce((s, r) => s + r.events, 0);
+  const top = mine.slice(0, limit).map((r) => ({ value: r.value, events: r.events, share: r.events / total }));
+  const rest = mine.slice(limit);
+  const restEvents = rest.reduce((s, r) => s + r.events, 0);
+  return { total, top, other: rest.length ? { values: rest.length, events: restEvents, share: restEvents / total } : null };
+}
+
 /** How an issue was put aside, in words, or null for a plain status. */
 export function statusNote(i: Pick<IssueLike, "status" | "resolved_in_version" | "snooze_until" | "snooze_until_users" | "user_count">, now: Date): string | null {
   if (i.status === "resolved" && i.resolved_in_version) return `Resolved for versions after ${i.resolved_in_version}`;

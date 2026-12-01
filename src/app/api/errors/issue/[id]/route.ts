@@ -1,6 +1,7 @@
 /**
  * Errors tab, one issue (admin).
- * GET   ?event=<id> — the issue, 30 days of daily counts by release, its
+ * GET   ?event=<id> — the issue, 30 days of daily counts by release, every
+ *       event counted by release / OS / device (tags), its
  *       stored samples, and one sample (newest by default) with its frames
  *       resolved through an uploaded source map when there is one.
  * PATCH { status: "unresolved" }
@@ -23,7 +24,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   const id = Number((await ctx.params).id);
   if (!Number.isInteger(id) || id <= 0) return bad("bad id");
   try {
-    const [{ issue, daily, samples }, newestVersion] = await Promise.all([getIssue(id), newestKnownVersion().catch(() => null)]);
+    const [{ issue, daily, samples, tags }, newestVersion] = await Promise.all([getIssue(id), newestKnownVersion().catch(() => null)]);
     if (!issue) return bad("not found", 404);
     const want = new URL(req.url).searchParams.get("event") ?? samples[0]?.event_id ?? null;
     const event = want ? await getEvent(want) : null;
@@ -41,6 +42,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
       issue,
       newestVersion,
       daily,
+      tags,
       samples,
       event: event && event.issue_id === id ? { ...event, symbolicated: undefined } : null,
       symbolicated,

@@ -9,7 +9,7 @@ import { easternDateOffset } from "@/lib/socialViews";
 import type { MapKey } from "./symbolicate";
 import { symbolicateExceptions } from "./symbolicate";
 import { appVersionOf, versionKey, type ExceptionValue, type Summary } from "./event";
-import { CRASH_FREE_DAYS, crashFreeByVersion, newestVersion, statusPatch, type CrashDaily, type StatusAction, type VersionHealth, type VersionUsers } from "./view";
+import { CRASH_FREE_DAYS, crashFreeByVersion, newestVersion, statusPatch, type CrashDaily, type StatusAction, type TagRow, type VersionHealth, type VersionUsers } from "./view";
 
 const URL_ = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
 const KEY = (process.env.DM_INTERNAL_SUPABASE_SERVICE_ROLE_KEY ?? process.env.SUPABASE_SERVICE_ROLE_KEY) ?? "";
@@ -151,15 +151,20 @@ export async function listCrashFree(now = new Date(), versionUsers?: VersionUser
 }
 
 export async function getIssue(id: number, now = new Date()) {
-  const [issues, daily, samples] = await Promise.all([
+  const [issues, daily, samples, tags] = await Promise.all([
     selectIssues(`id=eq.${id}`),
     sbAll<DailyRow>("internal", `err_issue_daily?select=issue_id,day,release,source,events&issue_id=eq.${id}&day=gte.${daysAgo(now, 29)}&order=day.asc,release.asc,source.asc`),
     sbGet<Omit<EventRow, "payload" | "symbolicated">[]>(
       "internal",
       `err_events?select=event_id,issue_id,occurred_at,release,dist,environment,platform,os,device,user_id,symbolicated_at&issue_id=eq.${id}&order=occurred_at.desc&limit=50`,
     ),
+    // Every event counted by release, OS and device. Empty before migration 0129.
+    sbGet<TagRow[]>("internal", `err_issue_tags?select=key,value,events&issue_id=eq.${id}&order=events.desc&limit=600`).catch((e) => {
+      if (e instanceof MissingTableError) return [] as TagRow[];
+      throw e;
+    }),
   ]);
-  return { issue: issues[0] ?? null, daily, samples };
+  return { issue: issues[0] ?? null, daily, samples, tags };
 }
 
 export async function getEvent(eventId: string): Promise<EventRow | null> {
