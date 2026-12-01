@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import { checkCronAuth } from "@/lib/auth-ingest";
+import { withErrorReport } from "@/lib/errors/server-report";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   if (!checkCronAuth(req))
     return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
   const origin = new URL(req.url).origin;
@@ -21,3 +22,5 @@ export async function GET(req: Request) {
   const json = await res.json();
   return NextResponse.json({ ok: res.ok, inner: json }, { status: res.ok ? 200 : 500 });
 }
+
+export const GET = withErrorReport("/api/cron/scrape-spy", handleGET);

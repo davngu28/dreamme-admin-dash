@@ -19,12 +19,13 @@ import { internalConfigured } from "@/lib/revenue-plan/db";
 import { HOLDOUT_TESTS, findTest, reportText, summarize, testSpan } from "@/lib/revenue-plan/switchback";
 import { fetchSwitchbackRows } from "@/lib/revenue-plan/switchback-data";
 import { metaBreakEven } from "@/lib/revenue-plan/value-per-trial-data";
+import { withErrorReport } from "@/lib/errors/server-report";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   if (!checkCronAuth(req)) {
     return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
   }
@@ -64,3 +65,5 @@ export async function GET(req: Request) {
     return NextResponse.json({ ok: false, error: e instanceof Error ? e.message : String(e) }, { status: 500 });
   }
 }
+
+export const GET = withErrorReport("/api/cron/step-down-report", handleGET);

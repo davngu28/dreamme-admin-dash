@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { checkCronAuth } from "@/lib/auth-ingest";
+import { withErrorReport } from "@/lib/errors/server-report";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -35,7 +36,7 @@ async function sbGet<T>(path: string): Promise<T[]> {
   return (await res.json()) as T[];
 }
 
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   if (!checkCronAuth(req)) {
     return NextResponse.json(
       { ok: false, error: "unauthorized" },
@@ -117,3 +118,5 @@ export async function GET(req: Request) {
   }
   return NextResponse.json({ ok: true, upserted: rows.length, rows });
 }
+
+export const GET = withErrorReport("/api/cron/sync-qualified-trials", handleGET);

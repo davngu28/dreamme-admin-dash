@@ -28,6 +28,7 @@ import {
   type ClipperRow,
   type ClipperVideoRow,
 } from "@/lib/clippers";
+import { withErrorReport } from "@/lib/errors/server-report";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -39,7 +40,7 @@ const PAGES_PER_CLIPPER = 10;
 const MAX_ORPHAN_REFRESH = 400;
 const CHUNK = 100;
 
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   if (!checkCronAuth(req)) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
@@ -166,3 +167,5 @@ export async function GET(req: Request) {
     ...(refreshErrors.length ? { refreshErrors: refreshErrors.slice(0, 20) } : {}),
   });
 }
+
+export const GET = withErrorReport("/api/cron/sync-clipper-views", handleGET);

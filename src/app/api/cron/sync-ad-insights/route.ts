@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { checkCronAuth } from "@/lib/auth-ingest";
 import { fetchAdInsightsWithCreative } from "@/lib/vendors/meta-ads";
 import { resolveMeta } from "@/lib/meta-resolve";
+import { withErrorReport } from "@/lib/errors/server-report";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,7 +23,7 @@ function safeDiv(a: number, b: number): number | null {
   return b > 0 ? a / b : null;
 }
 
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   if (!checkCronAuth(req)) {
     return NextResponse.json(
       { ok: false, error: "unauthorized" },
@@ -146,3 +147,5 @@ export async function GET(req: Request) {
     window: { since: sinceDate, until: untilDate },
   });
 }
+
+export const GET = withErrorReport("/api/cron/sync-ad-insights", handleGET);

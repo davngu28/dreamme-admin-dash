@@ -32,6 +32,7 @@ import {
 import { spPost } from "@/lib/support/db";
 import { fetchImpactSeries } from "@/lib/change-impact-data";
 import { headlineImpact, sharpest, watchChange } from "@/lib/change-impact";
+import { withErrorReport } from "@/lib/errors/server-report";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -56,7 +57,7 @@ function easternNow(now: Date): { day: string; weekday: number; clock: string } 
   return { day: parts, weekday, clock };
 }
 
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   if (!checkCronAuth(req)) {
     return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
   }
@@ -181,3 +182,5 @@ export async function GET(req: Request) {
     series_errors: seriesErrors,
   });
 }
+
+export const GET = withErrorReport("/api/cron/experiment-digest", handleGET);

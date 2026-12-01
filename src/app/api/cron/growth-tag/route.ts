@@ -6,12 +6,13 @@
 import { NextResponse } from "next/server";
 import { checkCronAuth } from "@/lib/auth-ingest";
 import { tagBatch } from "@/lib/growth-tagging";
+import { withErrorReport } from "@/lib/errors/server-report";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   if (!checkCronAuth(req)) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
@@ -28,3 +29,5 @@ export async function GET(req: Request) {
     );
   }
 }
+
+export const GET = withErrorReport("/api/cron/growth-tag", handleGET);

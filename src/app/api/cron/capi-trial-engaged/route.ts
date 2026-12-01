@@ -26,6 +26,7 @@ import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { checkCronAuth } from "@/lib/auth-ingest";
 import { resolveMeta } from "@/lib/meta-resolve";
+import { withErrorReport } from "@/lib/errors/server-report";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -108,7 +109,7 @@ const extinfo = (platform: "i2" | "a2") => [
   "0", "0", "0", "",              // 12-15 cores / storage / free / timezone
 ];
 
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   if (!checkCronAuth(req)) {
     return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
   }
@@ -344,3 +345,5 @@ function logRow(t: TrialRow) {
     meta_response: null as unknown,
   };
 }
+
+export const GET = withErrorReport("/api/cron/capi-trial-engaged", handleGET);

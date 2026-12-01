@@ -31,6 +31,7 @@ import {
   type SingularAdRow,
 } from "@/lib/vendors/singular";
 import { brokenConnectors, connectorAlerts, resolveFilter } from "@/lib/mmp/connector-health";
+import { withErrorReport } from "@/lib/errors/server-report";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -46,7 +47,7 @@ function utcDate(d: Date): string {
   return d.toISOString().slice(0, 10);
 }
 
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   if (!checkCronAuth(req)) {
     return NextResponse.json(
       { ok: false, error: "unauthorized" },
@@ -307,3 +308,5 @@ async function checkConnectors(dataDate: string, alertDate: string): Promise<Con
     return { ok: false, checked: 0, broken: [], alerts_written: 0, error: e instanceof Error ? e.message : String(e) };
   }
 }
+
+export const GET = withErrorReport("/api/cron/sync-singular", handleGET);

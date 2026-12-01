@@ -34,6 +34,7 @@ import {
   getCustomerSubscriptions,
   revenueCatConfigured,
 } from "@/lib/vendors/revenuecat";
+import { withErrorReport } from "@/lib/errors/server-report";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -137,7 +138,7 @@ const logRow = (
   meta_response: metaResponse,
 });
 
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   if (!checkCronAuth(req)) {
     return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
   }
@@ -293,3 +294,5 @@ export async function GET(req: Request) {
     );
   }
 }
+
+export const GET = withErrorReport("/api/cron/capi-trial-qualified", handleGET);

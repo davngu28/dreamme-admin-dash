@@ -9,12 +9,13 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { checkCronAuth } from "@/lib/auth-ingest";
 import { refreshExpiring } from "@/lib/meta-oauth";
+import { withErrorReport } from "@/lib/errors/server-report";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
 
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   if (!checkCronAuth(req)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -23,3 +24,5 @@ export async function GET(req: NextRequest) {
   const result = await refreshExpiring(withinDays);
   return NextResponse.json({ ok: true, ...result });
 }
+
+export const GET = withErrorReport("/api/cron/refresh-meta-tokens", handleGET);

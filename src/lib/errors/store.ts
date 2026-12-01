@@ -4,10 +4,12 @@
  */
 import { gunzipSync } from "node:zlib";
 import { TraceMap } from "@jridgewell/trace-mapping";
-import { sbAll, sbGet } from "@/lib/revenue-plan/db";
+import { MissingTableError, sbAll, sbGet } from "@/lib/revenue-plan/db";
+import { easternDateOffset } from "@/lib/socialViews";
 import type { MapKey } from "./symbolicate";
 import { symbolicateExceptions } from "./symbolicate";
-import type { ExceptionValue, Summary } from "./event";
+import { appVersionOf, userKeyFor, versionKey, type ExceptionValue, type Summary } from "./event";
+import { CRASH_FREE_DAYS, crashFreeByVersion, newestVersion, statusPatch, type CrashDaily, type StatusAction, type TagRow, type UserIssue, type UserIssueLink, type VersionHealth, type VersionUsers, userIssueList } from "./view";
 
 const URL_ = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
 const KEY = (process.env.DM_INTERNAL_SUPABASE_SERVICE_ROLE_KEY ?? process.env.SUPABASE_SERVICE_ROLE_KEY) ?? "";
@@ -21,11 +23,20 @@ export const SAMPLES_PER_ISSUE = 15;
 
 export type IngestStatus = "ok" | "duplicate" | "rate_limited";
 
-export async function ingestEvent(s: Summary, payload: Record<string, unknown>): Promise<{ status: IngestStatus; issue_id?: number; new_issue?: boolean }> {
+/**
+ * Record one event. `server` marks a DAD server failure (server-report.ts);
+ * the public envelope route never passes it, so the app's public key can't
+ * pose as the server (err_source_of, migration 0128).
+ */
+export async function ingestEvent(
+  s: Summary,
+  payload: Record<string, unknown>,
+  opts: { server?: boolean } = {},
+): Promise<{ status: IngestStatus; issue_id?: number; new_issue?: boolean }> {
   const res = await fetch(`${URL_}/rest/v1/rpc/err_ingest`, {
     method: "POST",
     headers: headers(),
-    body: JSON.stringify({ e: { ...s, payload }, p_cap: INGEST_CAP_PER_MINUTE, p_samples: SAMPLES_PER_ISSUE }),
+    body: JSON.stringify({ e: { ...s, payload, ...(opts.server ? { server: true } : {}) }, p_cap: INGEST_CAP_PER_MINUTE, p_samples: SAMPLES_PER_ISSUE }),
     cache: "no-store",
   });
   if (!res.ok) throw new Error(`err_ingest ${res.status}: ${(await res.text()).slice(0, 200)}`);
@@ -58,6 +69,10 @@ export interface IssueRow {
   store_users: number;
   store_first_seen: string | null;
   store_last_seen: string | null;
+  /** Migration 0127. Undefined until it is applied. */
+  resolved_in_version?: string | null;
+  snooze_until?: string | null;
+  snooze_until_users?: number | null;
 }
 
 export interface DailyRow {
@@ -84,31 +99,98 @@ export interface EventRow {
   symbolicated_at: string | null;
 }
 
-const ISSUE_COLS =
+const ISSUE_COLS_0125 =
   "id,fingerprint,platform,level,type,value,title,culprit,mechanism,handled,status,status_changed_at,status_changed_by,regressed_at,first_seen,last_seen,first_release,last_release,event_count,user_count,sample_count,store_events,store_users,store_first_seen,store_last_seen";
+const ISSUE_COLS = `${ISSUE_COLS_0125},resolved_in_version,snooze_until,snooze_until_users`;
+
+/** PostgREST says a selected column is not there (a migration not applied yet). */
+const missingColumn = (e: unknown) => e instanceof Error && /42703|PGRST204|column .* does not exist/i.test(e.message);
+
+/**
+ * Issues with the newest columns, falling back to the 0125 set while a
+ * migration is still on its way (Vercel and db-migrate race on merge).
+ */
+async function selectIssues(filter: string): Promise<IssueRow[]> {
+  try {
+    return await sbGet<IssueRow[]>("internal", `err_issues?select=${ISSUE_COLS}&${filter}`);
+  } catch (e) {
+    if (!missingColumn(e)) throw e;
+    return sbGet<IssueRow[]>("internal", `err_issues?select=${ISSUE_COLS_0125}&${filter}`);
+  }
+}
 
 export const dayKey = (d: Date) => d.toISOString().slice(0, 10);
 export const daysAgo = (now: Date, n: number) => dayKey(new Date(now.getTime() - n * 86_400_000));
 
 export async function listIssues(now = new Date()) {
   const [issues, daily] = await Promise.all([
-    sbGet<IssueRow[]>("internal", `err_issues?select=${ISSUE_COLS}&order=last_seen.desc&limit=500`),
+    selectIssues("order=last_seen.desc&limit=500"),
     // PostgREST caps rows per request (1000 on Supabase), so page with an order.
     sbAll<DailyRow>("internal", `err_issue_daily?select=issue_id,day,release,source,events&day=gte.${daysAgo(now, 13)}&order=issue_id.asc,day.asc,release.asc,source.asc`),
   ]);
   return { issues, daily };
 }
 
+/** Mixpanel users per version for the crash-free window (also feeds the silence check). */
+export const listVersionUsers = (now = new Date()) =>
+  sbGet<VersionUsers[]>("internal", `err_version_users?select=day,version,users,fetched_at&day=gte.${easternDateOffset(CRASH_FREE_DAYS - 1, now)}&order=day.desc`);
+
+/** Crash-free users per version. Empty until migration 0126 is applied. */
+export async function listCrashFree(now = new Date(), versionUsers?: VersionUsers[]): Promise<VersionHealth[]> {
+  const from = easternDateOffset(CRASH_FREE_DAYS - 1, now);
+  try {
+    const [users, crashed] = await Promise.all([
+      versionUsers ?? listVersionUsers(now),
+      sbGet<CrashDaily[]>("internal", `err_crash_daily?select=day,version,users&day=gte.${from}`),
+    ]);
+    return crashFreeByVersion(users, crashed, now);
+  } catch (e) {
+    if (e instanceof MissingTableError) return [];
+    throw e;
+  }
+}
+
 export async function getIssue(id: number, now = new Date()) {
-  const [issues, daily, samples] = await Promise.all([
-    sbGet<IssueRow[]>("internal", `err_issues?select=${ISSUE_COLS}&id=eq.${id}`),
+  const [issues, daily, samples, tags] = await Promise.all([
+    selectIssues(`id=eq.${id}`),
     sbAll<DailyRow>("internal", `err_issue_daily?select=issue_id,day,release,source,events&issue_id=eq.${id}&day=gte.${daysAgo(now, 29)}&order=day.asc,release.asc,source.asc`),
     sbGet<Omit<EventRow, "payload" | "symbolicated">[]>(
       "internal",
       `err_events?select=event_id,issue_id,occurred_at,release,dist,environment,platform,os,device,user_id,symbolicated_at&issue_id=eq.${id}&order=occurred_at.desc&limit=50`,
     ),
+    // Every event counted by release, OS and device. Empty before migration 0129.
+    sbGet<TagRow[]>("internal", `err_issue_tags?select=key,value,events&issue_id=eq.${id}&order=events.desc&limit=600`).catch((e) => {
+      if (e instanceof MissingTableError) return [] as TagRow[];
+      throw e;
+    }),
   ]);
-  return { issue: issues[0] ?? null, daily, samples };
+  return { issue: issues[0] ?? null, daily, samples, tags };
+}
+
+/**
+ * The error issues one app user hit, for the Support Inbox. Looked up by the
+ * hash the user is counted under; signed-out reports (device hash) can't be
+ * tied to an account. Null when the id is not an app user id.
+ */
+export async function listUserIssues(appUserId: string): Promise<UserIssue[] | null> {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(appUserId)) return null;
+  const key = userKeyFor(appUserId.toLowerCase());
+  const keys = appUserId === appUserId.toLowerCase() ? [key] : [key, userKeyFor(appUserId)];
+  const filter = `user_key=in.(${keys.join(",")})&order=first_seen.desc&limit=40`;
+  let links: UserIssueLink[];
+  try {
+    links = await sbGet<UserIssueLink[]>("internal", `err_issue_users?select=issue_id,first_seen,last_seen,events&${filter}`);
+  } catch (e) {
+    if (!missingColumn(e)) throw e;
+    links = await sbGet<UserIssueLink[]>("internal", `err_issue_users?select=issue_id,first_seen&${filter}`);
+  }
+  if (!links.length) return [];
+  const ids = [...new Set(links.map((l) => l.issue_id))];
+  const issues = await sbGet<Pick<IssueRow, "id" | "title" | "culprit" | "platform" | "status" | "handled" | "mechanism">[]>(
+    "internal",
+    `err_issues?select=id,title,culprit,platform,status,handled,mechanism&id=in.(${ids.join(",")})`,
+  );
+  return userIssueList(links, issues);
 }
 
 export async function getEvent(eventId: string): Promise<EventRow | null> {
@@ -117,13 +199,45 @@ export async function getEvent(eventId: string): Promise<EventRow | null> {
   return rows[0] ?? null;
 }
 
-export async function setIssueStatus(id: number, status: IssueRow["status"], by: string) {
-  const res = await fetch(`${URL_}/rest/v1/err_issues?id=eq.${id}`, {
-    method: "PATCH",
-    headers: { ...headers(), Prefer: "return=representation" },
-    body: JSON.stringify({ status, status_changed_at: new Date().toISOString(), status_changed_by: by }),
-  });
-  if (!res.ok) throw new Error(`update ${res.status}: ${(await res.text()).slice(0, 200)}`);
+/**
+ * The newest app version we know of: from Mixpanel users per version and from
+ * the newest releases that reported. "Resolved in next version" means a
+ * version newer than this one.
+ */
+export async function newestKnownVersion(now = new Date()): Promise<string | null> {
+  const [users, beats] = await Promise.all([
+    listVersionUsers(now).catch(() => [] as VersionUsers[]),
+    sbGet<{ last_release: string | null }[]>("internal", "err_heartbeat?select=last_release&source=in.(store,prerelease)").catch(() => []),
+  ]);
+  return newestVersion([...users.filter((u) => u.users > 0).map((u) => u.version), ...beats.map((b) => appVersionOf(b.last_release))]);
+}
+
+/** Resolve, resolve in next version, snooze, ignore or reopen an issue. */
+export async function setIssueStatus(id: number, action: StatusAction, by: string, now = new Date()) {
+  const current = (await selectIssues(`id=eq.${id}`))[0];
+  if (!current) return null;
+  let newest: string | null = null;
+  if (action.status === "resolved" && action.nextVersion) {
+    newest = newestVersion([await newestKnownVersion(now), appVersionOf(current.last_release)]);
+    if (!newest) throw new Error("No app version is known yet, so there is no next version to wait for. Use Resolve.");
+  }
+  const patch = statusPatch(action, { now, by, userCount: current.user_count, newestVersion: newest, newestKey: versionKey(newest) });
+  const send = (body: Record<string, unknown>) =>
+    fetch(`${URL_}/rest/v1/err_issues?id=eq.${id}`, {
+      method: "PATCH",
+      headers: { ...headers(), Prefer: "return=representation" },
+      body: JSON.stringify(body),
+    });
+  let res = await send(patch);
+  if (!res.ok) {
+    const text = (await res.text()).slice(0, 200);
+    if (!/42703|PGRST204/.test(text)) throw new Error(`update ${res.status}: ${text}`);
+    // Migration 0127 not applied yet: a plain change still works on the old columns.
+    const plain = patch.resolved_in_version == null && patch.snooze_until == null && patch.snooze_until_users == null;
+    if (!plain) throw new Error("Migration 0127 is not applied yet, so only plain Resolve, Ignore and Reopen work for now.");
+    res = await send({ status: patch.status, status_changed_at: patch.status_changed_at, status_changed_by: patch.status_changed_by });
+    if (!res.ok) throw new Error(`update ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  }
   return ((await res.json()) as IssueRow[])[0] ?? null;
 }
 

@@ -49,12 +49,13 @@ import {
   trialEvents,
 } from "@/lib/trial-emails/db";
 import { mailerReady, render, sendEmail } from "@/lib/trial-emails/send";
+import { withErrorReport } from "@/lib/errors/server-report";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   if (!checkCronAuth(req)) return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
   if (!supportDbConfigured() || !consumerConfigured()) {
     return NextResponse.json({ ok: false, error: "Supabase env missing" }, { status: 500 });
@@ -172,3 +173,5 @@ export async function GET(req: Request) {
 
   return NextResponse.json({ ok: counts.errors.length === 0, enabled: true, ...counts }, { status: counts.errors.length ? 500 : 200 });
 }
+
+export const GET = withErrorReport("/api/cron/trial-emails", handleGET);

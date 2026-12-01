@@ -62,6 +62,7 @@ import {
   type CapiRcEvent,
   type Conversion,
 } from "@/lib/attr-capi";
+import { withErrorReport } from "@/lib/errors/server-report";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -168,7 +169,7 @@ async function resolveEmails(appUserIds: string[]): Promise<Map<string, string>>
   return out;
 }
 
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   if (!checkCronAuth(req)) {
     return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
   }
@@ -345,3 +346,5 @@ export async function GET(req: Request) {
     );
   }
 }
+
+export const GET = withErrorReport("/api/cron/attr-capi", handleGET);

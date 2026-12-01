@@ -19,6 +19,7 @@ import { SUPABASE_URL } from "@/lib/supabase";
 import { doublespeedSource } from "@/lib/viewsources/doublespeed";
 import { sideshiftSource } from "@/lib/viewsources/sideshift";
 import type { SourcePost, ViewSource } from "@/lib/viewsources/types";
+import { withErrorReport } from "@/lib/errors/server-report";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -196,7 +197,7 @@ async function syncSource(
   };
 }
 
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   if (!checkIngestAuth(req)) {
     return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
   }
@@ -231,3 +232,5 @@ export async function GET(req: Request) {
 
   return NextResponse.json({ ok: errors.length === 0, date: today, results, skipped, errors });
 }
+
+export const GET = withErrorReport("/api/cron/sync-post-views", handleGET);

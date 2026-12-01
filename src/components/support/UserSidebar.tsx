@@ -43,6 +43,7 @@ import {
   type ActionLock,
 } from "@/lib/support/action-effects";
 import { revenueCatCustomerUrl } from "@/lib/support/revenuecat-link";
+import { UserErrors } from "../errors/UserErrors";
 
 const APPLE_CANCEL_TEMPLATE = `Hi there! Thanks so much for reaching out.
 
@@ -199,6 +200,16 @@ export function UserSidebar({
           </div>
         </Card>
       )}
+
+      {/* App errors this user hit (the DAD's own error tracker, Errors tab). */}
+      <UserErrors
+        appUserId={ctx?.appUserId ?? thread.resolved_app_user_id}
+        frame={(children) => (
+          <Card title="App errors" glyph="TriAlert" glyphFamily="neutral">
+            {children}
+          </Card>
+        )}
+      />
 
       {/* Action log */}
       {actions.length > 0 && (

@@ -172,9 +172,57 @@ export interface Summary {
   device: string | null;
   user_id: string | null;
   user_key: string | null;
+  /** Ended the app, by the Sentry SDKs' own session rule (see isCrashEvent). */
+  crash: boolean;
+  /** The app version as Mixpanel reports it ("1.6.0"), from the release string. */
+  version: string | null;
+  /** The version as comparable numbers, for "resolved in next version" (versionKey). */
+  version_key: number[] | null;
+}
+
+/**
+ * Hangs and ANRs: Sentry ends those sessions as "abnormal", not "crashed".
+ * A watchdog termination (iOS killed the app, usually for memory) is NOT in
+ * this list: sentry-cocoa sends it through captureFatalEvent, which ends the
+ * session as crashed, so it counts against crash-free in Sentry too.
+ */
+const HANG_MECHANISM = /^(apphang|anr|appexitinfo)/i;
+
+/**
+ * Did this event end the app? The rule the SDKs use to mark a session
+ * crashed (@sentry/core _updateSessionFromEvent, sentry-cocoa SentryHub): any
+ * exception with mechanism.handled === false, or level "fatal" when the event
+ * has no exception. App hangs and ANRs are left out, as in Sentry's release
+ * health; watchdog terminations count. Crash-free users per version is counted from this (migration 0126).
+ */
+export function isCrashEvent(exceptions: Pick<ExceptionValue, "mechanism">[], level: string | null): boolean {
+  if (!exceptions.length) return level === "fatal";
+  return exceptions.some((ex) => ex.mechanism?.handled === false && !HANG_MECHANISM.test(ex.mechanism.type ?? ""));
+}
+
+/** "com.dreamme.app@1.6.0+1.0.94" -> "1.6.0". Null when the release has no numeric version. */
+export function appVersionOf(release: string | null): string | null {
+  if (!release) return null;
+  const v = (release.includes("@") ? release.slice(release.lastIndexOf("@") + 1) : release).split("+")[0].trim();
+  return /^\d+(\.\d+){0,3}$/.test(v) ? v : null;
+}
+
+/**
+ * "1.6.0" -> [1, 6, 0, 0]: four numbers, so Postgres can compare two versions
+ * as integer arrays (1.10.0 > 1.9.0, and 1.6 equals 1.6.0). Null when the
+ * version is not plain numbers.
+ */
+export function versionKey(version: string | null): number[] | null {
+  if (!version || !/^\d+(\.\d+){0,3}$/.test(version)) return null;
+  const parts = version.split(".").map((x) => Math.min(parseInt(x, 10), 1_000_000));
+  while (parts.length < 4) parts.push(0);
+  return parts;
 }
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+
+/** The key a signed-in app user is counted under (err_issue_users.user_key). Never the id itself. */
+export const userKeyFor = (appUserId: string) => sha(`u:${appUserId}`).slice(0, 32);
 
 function occurredAt(event: Json, now: Date): string {
   const t = event.timestamp;
@@ -219,7 +267,7 @@ export function summarize(event: Json, now = new Date()): Summary {
   const user = obj(event.user);
   const userId = str(user?.id);
   const deviceHash = str(app?.device_app_hash);
-  const userKey = userId ? sha(`u:${userId}`).slice(0, 32) : deviceHash ? sha(`d:${deviceHash}`).slice(0, 32) : null;
+  const userKey = userId ? userKeyFor(userId) : deviceHash ? sha(`d:${deviceHash}`).slice(0, 32) : null;
 
   return {
     event_id: (str(event.event_id) ?? sha(`${key}|${now.toISOString()}|${Math.random()}`)).replace(/-/g, "").slice(0, 64),
@@ -241,6 +289,9 @@ export function summarize(event: Json, now = new Date()): Summary {
     device: str(device?.model) ?? str(device?.family) ?? null,
     user_id: userId && /^[0-9a-f-]{36}$/i.test(userId) ? userId : null,
     user_key: userKey,
+    crash: isCrashEvent(exceptions, str(event.level)),
+    version: appVersionOf(str(event.release)),
+    version_key: versionKey(appVersionOf(str(event.release))),
   };
 }
 

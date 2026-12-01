@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
 import { checkCronAuth } from "@/lib/auth-ingest";
 import { recomputeFatigue, createPostgrestFamilyStore } from "@/lib/families";
+import { withErrorReport } from "@/lib/errors/server-report";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   if (!checkCronAuth(req))
     return NextResponse.json(
       { ok: false, error: "unauthorized" },
@@ -32,3 +33,5 @@ export async function GET(req: Request) {
     );
   }
 }
+
+export const GET = withErrorReport("/api/cron/fatigue", handleGET);

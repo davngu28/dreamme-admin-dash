@@ -18,7 +18,7 @@ import { mailerConfigured, sendOperationalAlert } from "@/lib/support/mailer";
 import type { OpsCheck } from "@/lib/overview";
 import type { UrgentAlert } from "@/lib/overview-alerts";
 import { errorsConfig } from "./ingest";
-import { daysAgo, listIssues } from "./store";
+import { listCrashFree, listIssues, listVersionUsers } from "./store";
 import {
   buildIssueViews,
   computeHealth,
@@ -29,12 +29,16 @@ import {
   type ErrorHealth,
   type Heartbeat,
   type IssueView,
+  type VersionHealth,
   type VersionUsers,
+  versionUsersFresh,
 } from "./view";
 
 export interface ErrorWatch {
   views: IssueView[];
   health: ErrorHealth;
+  /** Crash-free users per version, newest first (empty before migration 0126). */
+  crashFree: VersionHealth[];
   alerts: UrgentAlert[];
 }
 
@@ -42,11 +46,14 @@ export async function loadErrorWatch(now = new Date()): Promise<ErrorWatch> {
   const [{ issues, daily }, heartbeats, versionUsers] = await Promise.all([
     listIssues(now),
     sbGet<Heartbeat[]>("internal", "err_heartbeat?select=source,last_at,last_release,events"),
-    sbGet<VersionUsers[]>("internal", `err_version_users?select=day,version,users&day=gte.${daysAgo(now, 4)}&order=day.desc`),
+    listVersionUsers(now),
   ]);
+  const crashFree = await listCrashFree(now, versionUsers);
   const views = buildIssueViews(issues, daily, now);
   const health = computeHealth({ heartbeats, versionUsers, daily }, now);
-  return { views, health, alerts: errorUrgents(views, health, now, { mailer: mailerConfigured() }) };
+  // Crash-free alerts need fresh Mixpanel counts; the panel still shows what there is.
+  const judge = versionUsersFresh(versionUsers, now) ? crashFree : undefined;
+  return { views, health, crashFree, alerts: errorUrgents(views, health, now, { mailer: mailerConfigured(), crashFree: judge }) };
 }
 
 // ---------------------------------------------------------------------------

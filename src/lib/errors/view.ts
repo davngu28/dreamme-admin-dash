@@ -3,6 +3,7 @@
  * tests/error-tracker.test.ts. Days are UTC (err_issue_daily is UTC).
  */
 import type { UrgentAlert } from "@/lib/overview-alerts";
+import { easternWindow } from "@/lib/socialViews";
 
 export interface IssueLike {
   id: number;
@@ -10,7 +11,14 @@ export interface IssueLike {
   culprit: string | null;
   platform: string | null;
   status: "unresolved" | "resolved" | "ignored";
+  /** "regression", "snooze ended", or who changed it by hand. */
+  status_changed_by?: string | null;
   regressed_at: string | null;
+  /** Migration 0127: resolved until a version newer than this one reports it. */
+  resolved_in_version?: string | null;
+  /** Migration 0127: ignored until this time / until user_count reaches this. */
+  snooze_until?: string | null;
+  snooze_until_users?: number | null;
   first_seen: string;
   last_seen: string;
   event_count: number;
@@ -24,8 +32,12 @@ export interface IssueLike {
   store_last_seen?: string | null;
 }
 
-/** Where events came from (err_source_of in migration 0125). */
-export type EventSource = "store" | "prerelease" | "simulator" | "canary";
+/** Where events came from (err_source_of, migrations 0125 and 0128). */
+export type EventSource = "store" | "server" | "prerelease" | "simulator" | "canary";
+/** Production sources: real phones on a store build, and the DAD's own server. Alerts count these. */
+const PRODUCTION = new Set<string>(["store", "server"]);
+/** A DAD server issue (server-report.ts sends platform "node"). */
+export const isServerIssue = (i: Pick<IssueLike, "platform">) => i.platform === "node";
 
 export interface DailyLike {
   issue_id: number;
@@ -49,7 +61,7 @@ export interface IssueView<T extends IssueLike = IssueLike> {
   regressed: boolean;
   spiking: boolean;
   crash: boolean;
-  /** Store-phone events per UTC day, same days as series. */
+  /** Production events (store phones, DAD server) per UTC day, same days as series. */
   storeSeries: number[];
   storeSpiking: boolean;
   /** Never seen on a store build: only test builds, simulators or emulators. */
@@ -60,7 +72,7 @@ export interface IssueView<T extends IssueLike = IssueLike> {
 
 /** A crash ended the app; handled=false from a native mechanism, or a fatal JS error. */
 export function isCrash(i: Pick<IssueLike, "handled" | "mechanism" | "platform">): boolean {
-  if (i.handled !== false) return false;
+  if (i.handled !== false || isServerIssue(i)) return false;
   const m = (i.mechanism ?? "").toLowerCase();
   return i.platform !== "javascript" || m === "onerror" || m === "globalhandlererrors";
 }
@@ -87,7 +99,7 @@ export function buildIssueViews<T extends IssueLike>(issues: T[], daily: DailyLi
     if (!s) byIssue.set(r.issue_id, (s = blank()));
     s[k] += r.events;
     const source = r.source ?? "store";
-    if (source === "store") {
+    if (PRODUCTION.has(source)) {
       let st = storeByIssue.get(r.issue_id);
       if (!st) storeByIssue.set(r.issue_id, (st = blank()));
       st[k] += r.events;
@@ -113,6 +125,140 @@ export function buildIssueViews<T extends IssueLike>(issues: T[], daily: DailyLi
       onTestPhone: testPhone.has(issue.id),
     };
   });
+}
+
+/** One user's link to an issue (err_issue_users). last_seen and events come with migration 0130. */
+export interface UserIssueLink {
+  issue_id: number;
+  first_seen: string;
+  last_seen?: string | null;
+  events?: number | null;
+}
+
+export interface UserIssue {
+  id: number;
+  title: string;
+  culprit: string | null;
+  platform: string | null;
+  status: IssueLike["status"];
+  crash: boolean;
+  /** When this user last hit it (their first time, before migration 0130). */
+  lastHit: string;
+  /** How many times this user hit it; null when not counted yet. */
+  times: number | null;
+}
+
+/** A user's issues for the Support Inbox, most recently hit first. Ignored issues are left out. */
+export function userIssueList(links: UserIssueLink[], issues: Pick<IssueLike, "id" | "title" | "culprit" | "platform" | "status" | "handled" | "mechanism">[]): UserIssue[] {
+  const byId = new Map(issues.map((i) => [i.id, i]));
+  const out: UserIssue[] = [];
+  for (const l of links) {
+    const i = byId.get(l.issue_id);
+    if (!i || i.status === "ignored") continue;
+    out.push({ id: i.id, title: i.title, culprit: i.culprit, platform: i.platform, status: i.status, crash: isCrash(i), lastHit: l.last_seen ?? l.first_seen, times: l.events ?? null });
+  }
+  return out.sort((a, b) => b.lastHit.localeCompare(a.lastHit));
+}
+
+/** Events per issue per release / os / device (err_issue_tags, migration 0129). */
+export interface TagRow {
+  key: string;
+  value: string;
+  events: number;
+}
+
+export interface TagBreakdown {
+  total: number;
+  /** Biggest first; `share` is of this key's total. */
+  top: { value: string; events: number; share: number }[];
+  /** Everything past the top rows, added up; null when there is none. */
+  other: { values: number; events: number; share: number } | null;
+}
+
+/** The top values of one tag key, with the rest folded into "other". */
+export function tagBreakdown(rows: TagRow[], key: string, limit = 5): TagBreakdown {
+  const mine = rows.filter((r) => r.key === key && r.events > 0).sort((a, b) => b.events - a.events || a.value.localeCompare(b.value));
+  const total = mine.reduce((s, r) => s + r.events, 0);
+  const top = mine.slice(0, limit).map((r) => ({ value: r.value, events: r.events, share: r.events / total }));
+  const rest = mine.slice(limit);
+  const restEvents = rest.reduce((s, r) => s + r.events, 0);
+  return { total, top, other: rest.length ? { values: rest.length, events: restEvents, share: restEvents / total } : null };
+}
+
+/** How an issue was put aside, in words, or null for a plain status. */
+export function statusNote(i: Pick<IssueLike, "status" | "resolved_in_version" | "snooze_until" | "snooze_until_users" | "user_count">, now: Date): string | null {
+  if (i.status === "resolved" && i.resolved_in_version) return `Resolved for versions after ${i.resolved_in_version}`;
+  if (i.status !== "ignored") return null;
+  const parts: string[] = [];
+  if (i.snooze_until) {
+    parts.push(
+      Date.parse(i.snooze_until) <= now.getTime()
+        ? "Snooze over, reopens on the next report"
+        : `Snoozed until ${new Date(i.snooze_until).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/New_York" })}`,
+    );
+  }
+  if (i.snooze_until_users != null) {
+    const more = Math.max(0, i.snooze_until_users - i.user_count);
+    parts.push(`${parts.length ? "or" : "Ignored"} until ${more.toLocaleString("en-US")} more ${more === 1 ? "user hits" : "users hit"} it`);
+  }
+  return parts.length ? parts.join(" ") : null;
+}
+
+/** What a status change asks for (PATCH /api/errors/issue/:id). */
+export type StatusAction =
+  | { status: "unresolved" }
+  | { status: "resolved"; nextVersion?: boolean }
+  | { status: "ignored"; days?: number; moreUsers?: number };
+
+export const SNOOZE_DAYS = [1, 7, 30] as const;
+export const SNOOZE_USERS = [10, 100] as const;
+
+/** Read a PATCH body into a StatusAction, or null when it is not one. */
+export function parseStatusAction(body: unknown): StatusAction | null {
+  const b = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
+  if (b.status === "unresolved") return { status: "unresolved" };
+  if (b.status === "resolved") return b.nextVersion === true ? { status: "resolved", nextVersion: true } : { status: "resolved" };
+  if (b.status !== "ignored") return null;
+  const whole = (v: unknown, max: number) => (typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= max ? v : null);
+  if (b.days !== undefined && whole(b.days, 365) == null) return null;
+  if (b.moreUsers !== undefined && whole(b.moreUsers, 100_000) == null) return null;
+  const out: StatusAction = { status: "ignored" };
+  if (b.days !== undefined) out.days = b.days as number;
+  if (b.moreUsers !== undefined) out.moreUsers = b.moreUsers as number;
+  return out;
+}
+
+/**
+ * The columns a status change writes. Every change clears the fields of the
+ * other kinds, so a reopened or re-resolved issue carries nothing stale.
+ * `newestVersion` is the newest app version known right now (null = unknown,
+ * which turns "next version" into a plain resolve).
+ */
+export function statusPatch(action: StatusAction, ctx: { now: Date; by: string; userCount: number; newestVersion: string | null; newestKey: number[] | null }) {
+  const base = {
+    status: action.status,
+    status_changed_at: ctx.now.toISOString(),
+    status_changed_by: ctx.by,
+    resolved_in_version: null as string | null,
+    resolved_version_key: null as number[] | null,
+    snooze_until: null as string | null,
+    snooze_until_users: null as number | null,
+  };
+  if (action.status === "resolved" && action.nextVersion && ctx.newestVersion && ctx.newestKey) {
+    base.resolved_in_version = ctx.newestVersion;
+    base.resolved_version_key = ctx.newestKey;
+  }
+  if (action.status === "ignored") {
+    if (action.days) base.snooze_until = new Date(ctx.now.getTime() + action.days * DAY).toISOString();
+    if (action.moreUsers) base.snooze_until_users = ctx.userCount + action.moreUsers;
+  }
+  return base;
+}
+
+/** The newest of some version strings, by number. Null when none is a plain version. */
+export function newestVersion(versions: (string | null | undefined)[]): string | null {
+  const ok = versions.filter((v): v is string => !!v && /^\d+(\.\d+){0,3}$/.test(v));
+  return ok.sort(compareVersionsDesc)[0] ?? null;
 }
 
 export type Connection =
@@ -158,6 +304,21 @@ export interface VersionUsers {
   day: string;
   version: string;
   users: number;
+  /** When Mixpanel was last read for this row (the watch refreshes every 3 h). */
+  fetched_at?: string;
+}
+
+/** Users per version are refreshed every 3 h; older than this and they can't be divided by. */
+export const VERSION_USERS_STALE_HOURS = 8;
+
+/**
+ * Were the Mixpanel counts read recently? Crash users keep counting in real
+ * time, so when the refresh has stopped the denominator freezes low and a
+ * healthy version would look like it is crashing. No alert is raised then.
+ */
+export function versionUsersFresh(rows: VersionUsers[], now: Date): boolean {
+  const newest = rows.reduce<string | null>((m, r) => (r.fetched_at && (!m || r.fetched_at > m) ? r.fetched_at : m), null);
+  return !!newest && now.getTime() - Date.parse(newest) <= VERSION_USERS_STALE_HOURS * 3_600_000;
 }
 
 export interface ErrorHealth {
@@ -218,6 +379,161 @@ export function computeHealth(inp: { heartbeats: Heartbeat[]; versionUsers: Vers
   };
 }
 
+// ---------------------------------------------------------------------------
+// Crash-free users per app version (migration 0126). Sentry's release health
+// needs sessions, which the app keeps off, so: people who crashed on a version
+// that day (err_crash_daily) over people who used it (err_version_users).
+
+/** People who crashed, per Eastern day per app version. */
+export interface CrashDaily {
+  day: string;
+  version: string;
+  users: number;
+}
+
+/** Days shown (Eastern, ending today). Multi-day rates are per user-day. */
+export const CRASH_FREE_DAYS = 7;
+/** Days an alert judges: yesterday and today so far. */
+const CRASH_JUDGED_DAYS = 2;
+/** Fewer user-days than this and a rate is shown but never alerted on. */
+export const CRASH_MIN_USER_DAYS = 200;
+/** A healthy version keeps 99% of its daily users crash-free (Play's bad-behaviour line is 1.09%). */
+export const CRASH_FREE_WARN = 0.99;
+export const CRASH_FREE_CRITICAL = 0.97;
+
+export interface VersionHealth {
+  version: string;
+  /** False for versions that still report to sentry.io: nothing to judge here. */
+  reporting: boolean;
+  /** Oldest first, CRASH_FREE_DAYS Eastern days ending today (today is partial). */
+  days: { day: string; users: number; crashed: number }[];
+  /** User-days and crashed user-days over those days. */
+  users: number;
+  crashed: number;
+  /** 0..1, null with no users. */
+  crashFree: number | null;
+  /** People on the newest full-looking day (the bigger of the last two). */
+  latestUsers: number;
+  /** Share of everyone on that day; null when nobody was counted. */
+  share: number | null;
+  /** Enough user-days to trust the rate. */
+  enough: boolean;
+}
+
+const versionParts = (v: string) => v.split(".").map((x) => parseInt(x, 10) || 0);
+
+/** Sort helper: newest version first. */
+export function compareVersionsDesc(a: string, b: string): number {
+  const x = versionParts(a);
+  const y = versionParts(b);
+  for (let k = 0; k < Math.max(x.length, y.length); k++) {
+    if ((x[k] ?? 0) !== (y[k] ?? 0)) return (y[k] ?? 0) - (x[k] ?? 0);
+  }
+  return 0;
+}
+
+const freeRate = (crashed: number, users: number) => (users > 0 ? Math.max(0, 1 - crashed / users) : null);
+
+/** One row per version that had users in the window, newest version first. */
+export function crashFreeByVersion(versionUsers: VersionUsers[], crashDaily: CrashDaily[], now: Date): VersionHealth[] {
+  const days = easternWindow(CRASH_FREE_DAYS, now);
+  const index = new Map(days.map((d, k) => [d, k]));
+  const byVersion = new Map<string, { users: number[]; crashed: number[] }>();
+  const slot = (v: string) => {
+    let s = byVersion.get(v);
+    if (!s) byVersion.set(v, (s = { users: new Array<number>(days.length).fill(0), crashed: new Array<number>(days.length).fill(0) }));
+    return s;
+  };
+  for (const r of versionUsers) {
+    const k = index.get(r.day);
+    if (k != null) slot(r.version).users[k] += r.users;
+  }
+  for (const r of crashDaily) {
+    const k = index.get(r.day);
+    if (k != null) slot(r.version).crashed[k] += r.users;
+  }
+  const lastTwo = (a: number[]) => Math.max(a.at(-1) ?? 0, a.at(-2) ?? 0);
+  const everyone = lastTwo(days.map((_, k) => [...byVersion.values()].reduce((s, v) => s + v.users[k], 0)));
+  const out: VersionHealth[] = [];
+  for (const [version, s] of byVersion) {
+    const users = s.users.reduce((a, b) => a + b, 0);
+    const crashed = s.crashed.reduce((a, b) => a + b, 0);
+    if (users === 0 && crashed === 0) continue;
+    const latestUsers = lastTwo(s.users);
+    out.push({
+      version,
+      reporting: versionAtLeast(version, MIN_REPORTING_VERSION),
+      days: days.map((day, k) => ({ day, users: s.users[k], crashed: s.crashed[k] })),
+      users,
+      crashed,
+      crashFree: freeRate(crashed, users),
+      latestUsers,
+      share: everyone > 0 ? latestUsers / everyone : null,
+      enough: users >= CRASH_MIN_USER_DAYS,
+    });
+  }
+  return out.sort((a, b) => compareVersionsDesc(a.version, b.version));
+}
+
+/** "99.4%", rounded down so 99.96% never reads as 100%. */
+export function pct(v: number): string {
+  const p = Math.floor(v * 1000 + 1e-6) / 10;
+  return `${p === 100 || p === 0 ? p.toFixed(0) : p.toFixed(1)}%`;
+}
+
+/**
+ * Crash-free alerts, judged on yesterday plus today so far:
+ *  - a reporting version with 200+ user-days and 5+ people crashed is under
+ *    99% crash-free (critical under 97% with 10+ crashed);
+ *  - or the newest such version crashes at least twice as often as the
+ *    version before it (and at least half a point worse).
+ * Versions below MIN_REPORTING_VERSION report to sentry.io, so they are never
+ * a baseline: they would read 100% here.
+ */
+export function crashFreeUrgents(health: VersionHealth[]): UrgentAlert[] {
+  const link = { tab: "errors", label: "Errors" };
+  const judged = health
+    .filter((v) => v.reporting)
+    .map((v) => {
+      const d = v.days.slice(-CRASH_JUDGED_DAYS);
+      const users = d.reduce((s, x) => s + x.users, 0);
+      const crashed = d.reduce((s, x) => s + x.crashed, 0);
+      return { version: v.version, users, crashed, free: freeRate(crashed, users) ?? 1 };
+    })
+    .filter((v) => v.users >= CRASH_MIN_USER_DAYS);
+  const out: UrgentAlert[] = [];
+  const said = new Set<string>();
+  for (const v of judged) {
+    if (v.crashed < 5 || v.free >= CRASH_FREE_WARN) continue;
+    const critical = v.free < CRASH_FREE_CRITICAL && v.crashed >= 10;
+    said.add(v.version);
+    out.push({
+      id: `errors:crash-free:${v.version}`,
+      fingerprint: critical ? "critical" : "warning",
+      level: critical ? "critical" : "warning",
+      title: `Version ${v.version} is crashing: ${pct(v.free)} crash-free`,
+      detail: `${plural(v.crashed, "person", "people")} of ${v.users.toLocaleString("en-US")} on ${v.version} crashed since yesterday. A healthy version stays above ${pct(CRASH_FREE_WARN)}.`,
+      link,
+    });
+  }
+  const [newest, previous] = judged;
+  if (newest && previous && !said.has(newest.version) && newest.crashed >= 5) {
+    const worse = 1 - newest.free;
+    const base = 1 - previous.free;
+    if (worse >= 2 * base && worse - base >= 0.005) {
+      out.push({
+        id: `errors:crash-free:${newest.version}`,
+        fingerprint: `worse-than:${previous.version}`,
+        level: "warning",
+        title: `Version ${newest.version} crashes more than ${previous.version}`,
+        detail: `${pct(newest.free)} crash-free against ${pct(previous.free)} on ${previous.version}, since yesterday (${plural(newest.crashed, "person", "people")} of ${newest.users.toLocaleString("en-US")} crashed).`,
+        link,
+      });
+    }
+  }
+  return out.slice(0, 2);
+}
+
 /**
  * Alerts for the Overview "Needs attention" panel and the alert emails. Store
  * phones only, except the test-build line (Overview only, never emailed):
@@ -228,9 +544,15 @@ export function computeHealth(inp: { heartbeats: Heartbeat[]; versionUsers: Vers
  *  - an issue spiking on store phones today;
  *  - silence: store phones should have sent 5+ reports by now and sent none
  *    (critical at 15);
- *  - a new issue seen on a test build on a real phone (ahead of release).
+ *  - a new issue seen on a test build on a real phone (ahead of release);
+ *  - a version crashing more than it should (crashFreeUrgents).
  */
-export function errorUrgents(views: IssueView[], health: ErrorHealth, now: Date, opts: { mailer?: boolean } = {}): UrgentAlert[] {
+export function errorUrgents(
+  views: IssueView[],
+  health: ErrorHealth,
+  now: Date,
+  opts: { mailer?: boolean; crashFree?: VersionHealth[] } = {},
+): UrgentAlert[] {
   const out: UrgentAlert[] = [];
   // The Overview opens tabs by id only; the Errors tab lists new, regressed
   // and spiking issues first, so the one named here is at the top.
@@ -242,6 +564,8 @@ export function errorUrgents(views: IssueView[], health: ErrorHealth, now: Date,
   const storeEvents = (v: IssueView) => (legacy(v) ? v.issue.event_count : v.issue.store_events ?? 0);
   const storeFirst = (v: IssueView) => (legacy(v) ? v.issue.first_seen : v.issue.store_first_seen ?? null);
   const within = (iso: string | null | undefined, ms: number) => !!iso && now.getTime() - Date.parse(iso) <= ms;
+  /** App issues ahead of server issues, order otherwise kept. */
+  const appFirst = (list: IssueView[]) => [...list.filter((v) => !isServerIssue(v.issue)), ...list.filter((v) => isServerIssue(v.issue))];
 
   if (!health.selfTest.lastAt) {
     out.push({
@@ -263,9 +587,28 @@ export function errorUrgents(views: IssueView[], health: ErrorHealth, now: Date,
     });
   }
 
-  const fresh = live.filter((v) => within(storeFirst(v), DAY) && v.issue.status === "unresolved" && (storeUsers(v) >= 3 || storeEvents(v) >= 10));
-  for (const v of fresh.slice(0, 3)) {
-    const critical = storeUsers(v) >= 25 || (v.crash && storeUsers(v) >= 3);
+  // A server issue has no users and each one is a failing route or cron, so one event is enough.
+  const fresh = live.filter(
+    (v) => within(storeFirst(v), DAY) && v.issue.status === "unresolved" && (storeUsers(v) >= 3 || storeEvents(v) >= 10 || (isServerIssue(v.issue) && storeEvents(v) >= 1)),
+  );
+  // App and server issues are capped separately, worst app issue first: three
+  // failing crons must not use up the slots a new app crash needs.
+  const isCritical = (v: IssueView) => storeUsers(v) >= 25 || (v.crash && storeUsers(v) >= 3);
+  const freshApp = fresh.filter((v) => !isServerIssue(v.issue)).sort((a, b) => Number(isCritical(b)) - Number(isCritical(a)) || storeUsers(b) - storeUsers(a));
+  const freshServer = fresh.filter((v) => isServerIssue(v.issue));
+  for (const v of [...freshApp.slice(0, 3), ...freshServer.slice(0, 3)]) {
+    if (isServerIssue(v.issue)) {
+      out.push({
+        id: `errors:new:${v.issue.id}`,
+        fingerprint: "warning",
+        level: "warning",
+        title: `New server error: ${v.issue.title.slice(0, 90)}`,
+        detail: `${plural(storeEvents(v), "time")} on the dashboard's server since it first appeared${v.issue.culprit ? ` (${v.issue.culprit})` : ""}.`,
+        link,
+      });
+      continue;
+    }
+    const critical = isCritical(v);
     out.push({
       id: `errors:new:${v.issue.id}`,
       fingerprint: critical ? "critical" : "warning",
@@ -282,18 +625,18 @@ export function errorUrgents(views: IssueView[], health: ErrorHealth, now: Date,
       v.issue.status === "unresolved" &&
       (legacy(v) || Date.parse(v.issue.store_last_seen ?? "1970-01-01") >= Date.parse(v.issue.regressed_at ?? "")),
   );
-  for (const v of cameBack.slice(0, 3)) {
+  for (const v of appFirst(cameBack).slice(0, 3)) {
     out.push({
       id: `errors:regressed:${v.issue.id}`,
       fingerprint: v.issue.regressed_at ?? "",
       level: "warning",
-      title: `Came back after it was resolved: ${v.issue.title.slice(0, 80)}`,
-      detail: `${plural(v.storeSeries.at(-1) ?? 0, "event")} on store phones today.`,
+      title: `${v.issue.status_changed_by === "snooze ended" ? "Back after a snooze" : "Came back after it was resolved"}: ${v.issue.title.slice(0, 80)}`,
+      detail: `${plural(v.storeSeries.at(-1) ?? 0, "event")} ${isServerIssue(v.issue) ? "on the dashboard's server" : "on store phones"} today.`,
       link,
     });
   }
 
-  for (const v of live.filter((v) => v.storeSpiking).slice(0, 3)) {
+  for (const v of appFirst(live.filter((v) => v.storeSpiking)).slice(0, 3)) {
     out.push({
       id: `errors:spike:${v.issue.id}`,
       fingerprint: dayKey(now.getTime()),
@@ -303,6 +646,8 @@ export function errorUrgents(views: IssueView[], health: ErrorHealth, now: Date,
       link,
     });
   }
+
+  if (opts.crashFree) out.push(...crashFreeUrgents(opts.crashFree));
 
   const silenceLevel = health.silence?.level;
   if (health.silence && silenceLevel) {

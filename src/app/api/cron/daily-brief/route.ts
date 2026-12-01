@@ -16,12 +16,13 @@ import { loadAndSyncExperimentLog } from "@/lib/experiment-log-sync";
 import { buildDailyBrief } from "@/lib/daily-brief";
 import { easternDate } from "@/lib/socialViews";
 import { sendWhatsAppTemplate, whatsappConfig } from "@/lib/vendors/whatsapp";
+import { withErrorReport } from "@/lib/errors/server-report";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
 
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   if (!checkCronAuth(req)) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
@@ -60,3 +61,5 @@ export async function GET(req: Request) {
   const ok = sent.every((s) => s.ok);
   return NextResponse.json({ ok, sent, text: brief.text, errors: overview.errors }, { status: ok ? 200 : 502 });
 }
+
+export const GET = withErrorReport("/api/cron/daily-brief", handleGET);

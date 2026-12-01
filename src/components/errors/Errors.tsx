@@ -14,9 +14,10 @@ import { ErrorBanner, FilterPill, InfoWell, Segmented, StatStrip, StatusPill, th
 import { controlStyle, Select } from "../competitor-ads/parts";
 import { useIsMobile } from "@/lib/useIsMobile";
 import type { IssueRow } from "@/lib/errors/store";
-import type { Connection, IssueView } from "@/lib/errors/view";
+import type { Connection, IssueView, VersionHealth } from "@/lib/errors/view";
 import { ago, Bars, Flag, n, PLATFORM_LABEL, shortRelease } from "./shared";
 import { IssueDrawer } from "./IssueDrawer";
+import { CrashFree } from "./CrashFree";
 
 interface Payload {
   now: string;
@@ -24,11 +25,13 @@ interface Payload {
   projectId: string;
   connection: Connection;
   views: IssueView<IssueRow>[];
+  /** Crash-free users per version; empty before migration 0126. */
+  crashFree?: VersionHealth[];
 }
 
 type Filter = "attention" | "unresolved" | "resolved" | "ignored";
 type Sort = "last_seen" | "week" | "users" | "first_seen";
-type Platform = "all" | "javascript" | "cocoa" | "java";
+type Platform = "all" | "javascript" | "cocoa" | "java" | "node";
 
 const needsLook = (v: IssueView<IssueRow>) => v.issue.status === "unresolved" && (v.isNew || v.regressed || v.spiking);
 
@@ -40,8 +43,8 @@ function flags(v: IssueView<IssueRow>) {
       {v.regressed && <Flag kind="warning">Came back</Flag>}
       {v.isNew && <Flag kind="info">New</Flag>}
       {v.testOnly && <Flag kind="neutral">Test builds only</Flag>}
-      {v.issue.status === "resolved" && <Flag kind="neutral">Resolved</Flag>}
-      {v.issue.status === "ignored" && <Flag kind="neutral">Ignored</Flag>}
+      {v.issue.status === "resolved" && <Flag kind="neutral">{v.issue.resolved_in_version ? `Resolved after ${v.issue.resolved_in_version}` : "Resolved"}</Flag>}
+      {v.issue.status === "ignored" && <Flag kind="neutral">{v.issue.snooze_until || v.issue.snooze_until_users != null ? "Snoozed" : "Ignored"}</Flag>}
     </>
   );
 }
@@ -107,6 +110,13 @@ export function Errors() {
     void load();
   }, [load]);
 
+  // An issue is addressable as ?tab=errors&issue=<id> (the Support Inbox links here).
+  // Read on mount, so the server render and the first client render agree.
+  React.useEffect(() => {
+    const id = Number(new URLSearchParams(window.location.search).get("issue"));
+    if (Number.isInteger(id) && id > 0) setOpenId(id);
+  }, []);
+
   // Open the needs-a-look view only when there is something in it.
   const views = data?.views ?? [];
   const counts: Record<Filter, number> = {
@@ -149,7 +159,7 @@ export function Errors() {
       <style>{`.err-row{transition:background-color 120ms ease}.err-row:hover{background:var(--surface-2)}.err-focus:focus-visible{outline:2px solid var(--accent);outline-offset:2px}`}</style>
       <PageHeader
         title="Errors"
-        subtitle="Crashes and errors from the app, grouped into issues. The app's Sentry SDK sends them straight to the DAD."
+        subtitle="Crashes and errors from the app, and failures of the dashboard's own server and crons, grouped into issues."
         actions={
           <Button variant="secondary" icon={<Icons.Refresh />} onClick={() => void load()} disabled={loading}>
             {loading ? "Loading…" : "Refresh"}
@@ -170,6 +180,8 @@ export function Errors() {
               { label: "New issues in 7 days", value: n(views.filter((v) => v.isNew).length), note: "first seen this week" },
             ]}
           />
+
+          <CrashFree versions={data.crashFree ?? []} isMobile={isMobile} />
 
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "20px 0 12px" }}>
             <FilterPill label="Needs a look" count={counts.attention} attention={counts.attention > 0} selected={filter === "attention"} onClick={() => setFilter("attention")} />
@@ -202,6 +214,7 @@ export function Errors() {
                 { value: "javascript", label: "JavaScript" },
                 { value: "cocoa", label: "iOS native" },
                 { value: "java", label: "Android native" },
+                { value: "node", label: "Server" },
               ]}
             />
             </div>
@@ -241,7 +254,7 @@ export function Errors() {
                   <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 8, font: "400 12.5px var(--font-ui)", color: "var(--ink-2)", fontVariantNumeric: "tabular-nums" }}>
                     <Bars values={v.series} highlightLast={v.spiking} width={70} height={18} />
                     <span>{n(v.last7)} this week</span>
-                    <span>{n(v.issue.user_count)} {v.issue.user_count === 1 ? "user" : "users"}</span>
+                    {v.issue.platform !== "node" && <span>{n(v.issue.user_count)} {v.issue.user_count === 1 ? "user" : "users"}</span>}
                     <span style={{ color: "var(--ink-3)" }}>{ago(v.issue.last_seen)}</span>
                   </div>
                 </button>
@@ -293,7 +306,7 @@ export function Errors() {
                         <Bars values={v.series} highlightLast={v.spiking} />
                       </td>
                       <td style={{ padding: "12px 16px", textAlign: "right", font: "600 13.5px var(--font-ui)", color: "var(--ink)" }}>{n(v.last7)}</td>
-                      <td style={{ padding: "12px 16px", textAlign: "right", font: "400 13.5px var(--font-ui)", color: "var(--ink-2)" }}>{n(v.issue.user_count)}</td>
+                      <td style={{ padding: "12px 16px", textAlign: "right", font: "400 13.5px var(--font-ui)", color: "var(--ink-2)" }}>{v.issue.platform === "node" ? "—" : n(v.issue.user_count)}</td>
                       <td style={{ padding: "12px 16px", textAlign: "right", font: "400 13px var(--font-ui)", color: "var(--ink-2)", whiteSpace: "nowrap" }}>{ago(v.issue.last_seen)}</td>
                       <td style={{ padding: "12px 16px", font: "400 13px var(--font-ui)", color: "var(--ink-2)", whiteSpace: "nowrap" }}>{shortRelease(v.issue.last_release)}</td>
                     </tr>
@@ -305,7 +318,8 @@ export function Errors() {
 
           <div style={{ height: 16 }} />
           <InfoWell>
-            Only app versions that send to the DAD show up here; older versions still report to sentry.io. JavaScript stack lines read as real
+            Only app versions that send to the DAD show up here; older versions still report to sentry.io. Server issues come from the live
+            dashboard only, never from a preview or a local run. JavaScript stack lines read as real
             file names once that build&rsquo;s source maps are uploaded (scripts/upload-error-sourcemaps.mjs). Samples are kept 60 days.
           </InfoWell>
         </>

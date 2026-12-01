@@ -4,6 +4,7 @@ import {
   fetchTikTokAdInsights,
   tiktokAdsConfigured,
 } from "@/lib/vendors/tiktok-ads";
+import { withErrorReport } from "@/lib/errors/server-report";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -19,7 +20,7 @@ function utcDate(d: Date): string {
   return d.toISOString().slice(0, 10);
 }
 
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   if (!checkCronAuth(req)) {
     return NextResponse.json(
       { ok: false, error: "unauthorized" },
@@ -138,3 +139,5 @@ export async function GET(req: Request) {
     window: { since: sinceDate, until: untilDate },
   });
 }
+
+export const GET = withErrorReport("/api/cron/sync-tiktok-ads", handleGET);

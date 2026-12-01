@@ -21,6 +21,7 @@ import {
   type AdInsightRow,
 } from "@/lib/vendors/meta-ads";
 import { resolveMeta } from "@/lib/meta-resolve";
+import { withErrorReport } from "@/lib/errors/server-report";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -206,7 +207,7 @@ async function executeSchedule(row: CullScheduleRow, accountId: string, accessTo
   };
 }
 
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   if (!checkCronAuth(req)) {
     return NextResponse.json(
       { ok: false, error: "unauthorized" },
@@ -297,3 +298,5 @@ export async function GET(req: Request) {
     runs,
   });
 }
+
+export const GET = withErrorReport("/api/cron/cull-variants", handleGET);
