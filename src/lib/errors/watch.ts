@@ -31,6 +31,7 @@ import {
   type IssueView,
   type VersionHealth,
   type VersionUsers,
+  versionUsersFresh,
 } from "./view";
 
 export interface ErrorWatch {
@@ -50,7 +51,9 @@ export async function loadErrorWatch(now = new Date()): Promise<ErrorWatch> {
   const crashFree = await listCrashFree(now, versionUsers);
   const views = buildIssueViews(issues, daily, now);
   const health = computeHealth({ heartbeats, versionUsers, daily }, now);
-  return { views, health, crashFree, alerts: errorUrgents(views, health, now, { mailer: mailerConfigured(), crashFree }) };
+  // Crash-free alerts need fresh Mixpanel counts; the panel still shows what there is.
+  const judge = versionUsersFresh(versionUsers, now) ? crashFree : undefined;
+  return { views, health, crashFree, alerts: errorUrgents(views, health, now, { mailer: mailerConfigured(), crashFree: judge }) };
 }
 
 // ---------------------------------------------------------------------------

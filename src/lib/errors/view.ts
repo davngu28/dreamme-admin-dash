@@ -304,6 +304,21 @@ export interface VersionUsers {
   day: string;
   version: string;
   users: number;
+  /** When Mixpanel was last read for this row (the watch refreshes every 3 h). */
+  fetched_at?: string;
+}
+
+/** Users per version are refreshed every 3 h; older than this and they can't be divided by. */
+export const VERSION_USERS_STALE_HOURS = 8;
+
+/**
+ * Were the Mixpanel counts read recently? Crash users keep counting in real
+ * time, so when the refresh has stopped the denominator freezes low and a
+ * healthy version would look like it is crashing. No alert is raised then.
+ */
+export function versionUsersFresh(rows: VersionUsers[], now: Date): boolean {
+  const newest = rows.reduce<string | null>((m, r) => (r.fetched_at && (!m || r.fetched_at > m) ? r.fetched_at : m), null);
+  return !!newest && now.getTime() - Date.parse(newest) <= VERSION_USERS_STALE_HOURS * 3_600_000;
 }
 
 export interface ErrorHealth {
@@ -549,6 +564,8 @@ export function errorUrgents(
   const storeEvents = (v: IssueView) => (legacy(v) ? v.issue.event_count : v.issue.store_events ?? 0);
   const storeFirst = (v: IssueView) => (legacy(v) ? v.issue.first_seen : v.issue.store_first_seen ?? null);
   const within = (iso: string | null | undefined, ms: number) => !!iso && now.getTime() - Date.parse(iso) <= ms;
+  /** App issues ahead of server issues, order otherwise kept. */
+  const appFirst = (list: IssueView[]) => [...list.filter((v) => !isServerIssue(v.issue)), ...list.filter((v) => isServerIssue(v.issue))];
 
   if (!health.selfTest.lastAt) {
     out.push({
@@ -574,7 +591,12 @@ export function errorUrgents(
   const fresh = live.filter(
     (v) => within(storeFirst(v), DAY) && v.issue.status === "unresolved" && (storeUsers(v) >= 3 || storeEvents(v) >= 10 || (isServerIssue(v.issue) && storeEvents(v) >= 1)),
   );
-  for (const v of fresh.slice(0, 3)) {
+  // App and server issues are capped separately, worst app issue first: three
+  // failing crons must not use up the slots a new app crash needs.
+  const isCritical = (v: IssueView) => storeUsers(v) >= 25 || (v.crash && storeUsers(v) >= 3);
+  const freshApp = fresh.filter((v) => !isServerIssue(v.issue)).sort((a, b) => Number(isCritical(b)) - Number(isCritical(a)) || storeUsers(b) - storeUsers(a));
+  const freshServer = fresh.filter((v) => isServerIssue(v.issue));
+  for (const v of [...freshApp.slice(0, 3), ...freshServer.slice(0, 3)]) {
     if (isServerIssue(v.issue)) {
       out.push({
         id: `errors:new:${v.issue.id}`,
@@ -586,7 +608,7 @@ export function errorUrgents(
       });
       continue;
     }
-    const critical = storeUsers(v) >= 25 || (v.crash && storeUsers(v) >= 3);
+    const critical = isCritical(v);
     out.push({
       id: `errors:new:${v.issue.id}`,
       fingerprint: critical ? "critical" : "warning",
@@ -603,7 +625,7 @@ export function errorUrgents(
       v.issue.status === "unresolved" &&
       (legacy(v) || Date.parse(v.issue.store_last_seen ?? "1970-01-01") >= Date.parse(v.issue.regressed_at ?? "")),
   );
-  for (const v of cameBack.slice(0, 3)) {
+  for (const v of appFirst(cameBack).slice(0, 3)) {
     out.push({
       id: `errors:regressed:${v.issue.id}`,
       fingerprint: v.issue.regressed_at ?? "",
@@ -614,7 +636,7 @@ export function errorUrgents(
     });
   }
 
-  for (const v of live.filter((v) => v.storeSpiking).slice(0, 3)) {
+  for (const v of appFirst(live.filter((v) => v.storeSpiking)).slice(0, 3)) {
     out.push({
       id: `errors:spike:${v.issue.id}`,
       fingerprint: dayKey(now.getTime()),

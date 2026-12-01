@@ -234,6 +234,16 @@ describe("server issues in the views and alerts", () => {
     expect(out[0].detail).toBe("1 time on the dashboard's server since it first appeared (/api/cron/sync-mixpanel).");
   });
 
+  it("keeps slots for a new app crash when many crons fail at once", () => {
+    const servers = [11, 12, 13, 14].map((id) => issue({ id, title: `HTTP 500: cron ${id}`, last_seen: hoursAgo(0.1) }));
+    const crash = issue({ id: 20, title: "EXC_BAD_ACCESS: crash", platform: "cocoa", handled: false, mechanism: "mach", store_users: 30, user_count: 30, store_events: 40, last_seen: hoursAgo(3) });
+    const rows: DailyLike[] = [...servers, crash].map((i) => ({ issue_id: i.id, day: "2026-12-03", events: 1, source: i.platform === "node" ? "server" : "store" }));
+    const out = errorUrgents(buildIssueViews([...servers, crash], rows, now), health, now);
+    expect(out[0]).toMatchObject({ id: "errors:new:20", level: "critical" });
+    expect(out.filter((a) => a.title.startsWith("New server error"))).toHaveLength(3);
+    expect(out).toHaveLength(4);
+  });
+
   it("still needs 3 users or 10 events for an app issue", () => {
     const app = issue({ platform: "javascript", store_users: 1, user_count: 1 });
     expect(errorUrgents(buildIssueViews([app], [{ issue_id: 9, day: "2026-12-03", events: 1, source: "store" }], now), health, now)).toEqual([]);

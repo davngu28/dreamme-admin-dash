@@ -133,7 +133,7 @@ export async function listIssues(now = new Date()) {
 
 /** Mixpanel users per version for the crash-free window (also feeds the silence check). */
 export const listVersionUsers = (now = new Date()) =>
-  sbGet<VersionUsers[]>("internal", `err_version_users?select=day,version,users&day=gte.${easternDateOffset(CRASH_FREE_DAYS - 1, now)}&order=day.desc`);
+  sbGet<VersionUsers[]>("internal", `err_version_users?select=day,version,users,fetched_at&day=gte.${easternDateOffset(CRASH_FREE_DAYS - 1, now)}&order=day.desc`);
 
 /** Crash-free users per version. Empty until migration 0126 is applied. */
 export async function listCrashFree(now = new Date(), versionUsers?: VersionUsers[]): Promise<VersionHealth[]> {
