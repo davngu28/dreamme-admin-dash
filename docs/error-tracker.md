@@ -62,7 +62,7 @@ that has gone quiet, show up in the Overview's "Needs attention".
 Simulator and dev-build events used to make the tab say "Receiving", which hid a real silence from store phones, and every alert lived on the Overview only. Now:
 
 - **Every event has a source**, worked out in SQL (`err_source_of`) from the scrubbed payload: `store` (release build on a real phone), `prerelease` (debug / TestFlight / ad hoc / enterprise build, or `environment: development`), `simulator` (`contexts.device.simulator` or `build_type: simulator`), `canary` (the self-test, `environment: dad-canary`). `err_issue_daily` has a `source` column; `err_issues` has `store_events`, `store_users`, `store_first_seen`, `store_last_seen`; `err_heartbeat` keeps the newest event per source.
-- **Self-test:** every 15 minutes `/api/cron/error-watch` posts one event to `/api/<project>/envelope/` with the app's public key (the same URL and key the app uses) and checks `err_heartbeat` recorded it. The canary stops in `err_ingest` and never becomes an issue. Failing for 40+ minutes is a critical alert. It can't catch the whole DAD being down (the watch runs inside it).
+- **Self-test:** every 15 minutes `/api/cron/error-watch` posts one event to `/api/<project>/envelope/` with the app's public key (the same URL and key the app uses) and checks `err_heartbeat` recorded it. The canary stops in `err_ingest` and never becomes an issue. Failing for 40+ minutes is a critical alert. It can't catch the whole DAD being down (the watch runs inside it); `/api/health` plus an outside checker covers that (below).
 - **Silence:** Mixpanel `app_session_started` users per `app_version` (every 3 h into `err_version_users`) tell how many people run a reporting build (1.6.0+). Expected reports = users x 0.01 a day (Sentry's Oct-Nov rate, rounded down) over the time since the last store report (max 48 h). 5+ expected and none came = warning, 15+ = critical.
 - **Alerts** (`errorUrgents` in `src/lib/errors/view.ts`) count store phones only: new issue (3+ store users or 10+ events in 24 h), came back, spiking, silence, self-test. A new issue seen on a test build on a real phone shows on the Overview as "New in a test build" and is never emailed.
 - **Email:** each new alert (id + fingerprint, `err_alerts_sent`) is emailed once to dan@ via `sendOperationalAlert` ("[dash] Errors: ..."). A failed send isn't recorded, so the next run retries.
@@ -140,3 +140,25 @@ Sentry's "release health" needs sessions, and the app keeps them off on purpose 
 - Production only (store phones and the server), like the alerts. Ignored issues and test-build-only issues are left out.
 - Sent once per ISO week: the send is recorded in `err_alerts_sent` as `errors:digest` + `2026-W50`, after the mail went out, so a failed send is retried by the next call.
 - `GET /api/cron/error-digest?dry=1` (cron secret) returns the subject and text without sending or recording. `?force=1` sends again in the same week.
+
+### Outside uptime check: `/api/health`
+
+The error watch runs inside the DAD, so it can't see the DAD being down, and nothing watches the watch. `GET /api/health` (also `HEAD`) is public, needs no secret, and is meant for an outside uptime service:
+
+| Answer | Meaning |
+|---|---|
+| no answer, or a 5xx from Vercel | the DAD is down |
+| `503 {"ok":false,"db":"down"}` | the DAD is up but can't reach its database |
+| `503 {"ok":false,"watch":"stale"}` | the 15-minute error watch hasn't got its self-test through for 40+ minutes (pg_cron stopped, the ingest route broke, or the cron secret changed) |
+| `503 {"ok":false,"watch":"never"}` | the self-test has never run on this database |
+| `200 {"ok":true,"db":"ok","watch":"ok"}` | all good |
+
+- It reads one row (`err_heartbeat`, source `canary`) and caches the answer 30 seconds per server instance. It returns the two states, the self-test's age in minutes and a timestamp, nothing else.
+- **No outside checker is set up yet.** Point one at `https://dreamme-admin-dash.vercel.app/api/health`, every 5 minutes, alerting on any non-200 for 2 checks in a row (one deploy can blip). Options that cost nothing: Sentry's uptime monitor in the existing `dreamme-2q` org (no new account), UptimeRobot, Better Stack. Creating an account or a monitor is Dan's call.
+
+### Still open after this pass
+
+- **Source maps:** the DAD side works; the app's EAS build and `eas update` don't upload yet (handoff to David, 2026-12-01).
+- **Supabase edge functions** don't report into the tracker.
+- **Crash-free by platform** (iOS / Android) needs Mixpanel users per version per platform.
+- **Real-data check:** everything above was tested with unit tests, with each migration run on live inside a rolled-back transaction, and with the UI driven in a browser on fixture data. The first week of real 1.6.0+ traffic should be read against it: crash-free numbers, the first server issue, and the first Monday digest.
