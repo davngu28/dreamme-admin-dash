@@ -7,6 +7,7 @@ import {
   revenueCatConfigured,
   valuesByDate,
 } from "@/lib/vendors/revenuecat";
+import { withErrorReport } from "@/lib/errors/server-report";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -46,7 +47,7 @@ async function sbUpsert(
   }
 }
 
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   if (!checkCronAuth(req)) {
     return NextResponse.json(
       { ok: false, error: "unauthorized" },
@@ -234,3 +235,5 @@ export async function GET(req: Request) {
     window: { since: startDate, until: endDate },
   });
 }
+
+export const GET = withErrorReport("/api/cron/sync-revenuecat", handleGET);

@@ -23,11 +23,20 @@ export const SAMPLES_PER_ISSUE = 15;
 
 export type IngestStatus = "ok" | "duplicate" | "rate_limited";
 
-export async function ingestEvent(s: Summary, payload: Record<string, unknown>): Promise<{ status: IngestStatus; issue_id?: number; new_issue?: boolean }> {
+/**
+ * Record one event. `server` marks a DAD server failure (server-report.ts);
+ * the public envelope route never passes it, so the app's public key can't
+ * pose as the server (err_source_of, migration 0128).
+ */
+export async function ingestEvent(
+  s: Summary,
+  payload: Record<string, unknown>,
+  opts: { server?: boolean } = {},
+): Promise<{ status: IngestStatus; issue_id?: number; new_issue?: boolean }> {
   const res = await fetch(`${URL_}/rest/v1/rpc/err_ingest`, {
     method: "POST",
     headers: headers(),
-    body: JSON.stringify({ e: { ...s, payload }, p_cap: INGEST_CAP_PER_MINUTE, p_samples: SAMPLES_PER_ISSUE }),
+    body: JSON.stringify({ e: { ...s, payload, ...(opts.server ? { server: true } : {}) }, p_cap: INGEST_CAP_PER_MINUTE, p_samples: SAMPLES_PER_ISSUE }),
     cache: "no-store",
   });
   if (!res.ok) throw new Error(`err_ingest ${res.status}: ${(await res.text()).slice(0, 200)}`);

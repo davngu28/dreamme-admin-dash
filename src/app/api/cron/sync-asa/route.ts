@@ -7,12 +7,13 @@ import { NextResponse } from "next/server";
 import { checkCronAuth } from "@/lib/auth-ingest";
 import { asaConfigured } from "@/lib/asa/client";
 import { syncAsa } from "@/lib/asa/sync";
+import { withErrorReport } from "@/lib/errors/server-report";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   if (!checkCronAuth(req)) return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
   if (!asaConfigured()) return NextResponse.json({ ok: false, error: "ASA_* env vars not set" }, { status: 500 });
   try {
@@ -22,3 +23,5 @@ export async function GET(req: Request) {
     return NextResponse.json({ ok: false, error: e instanceof Error ? e.message : String(e) }, { status: 500 });
   }
 }
+
+export const GET = withErrorReport("/api/cron/sync-asa", handleGET);

@@ -29,6 +29,7 @@ export const PLATFORM_LABEL: Record<string, string> = {
   cocoa: "iOS native",
   java: "Android native",
   native: "Native",
+  node: "Dashboard server",
 };
 
 /** Daily events as bars. Real counts, so the tallest bar is the busiest day. */

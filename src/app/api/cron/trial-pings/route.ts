@@ -32,6 +32,7 @@ import {
   pingWindows,
   type TokenRow,
 } from "@/lib/trial-pings";
+import { withErrorReport } from "@/lib/errors/server-report";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -55,7 +56,7 @@ interface RcTrialRow {
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   if (!checkCronAuth(req)) {
     return NextResponse.json(
       { ok: false, error: "unauthorized" },
@@ -341,3 +342,5 @@ export async function GET(req: Request) {
 
   return NextResponse.json({ ok: true, ...counts, receipts });
 }
+
+export const GET = withErrorReport("/api/cron/trial-pings", handleGET);

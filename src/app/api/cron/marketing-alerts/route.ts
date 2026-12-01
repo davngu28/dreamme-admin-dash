@@ -15,6 +15,7 @@ import { NextResponse } from "next/server";
 import { checkCronAuth } from "@/lib/auth-ingest";
 import { writeSwitchbackAlerts } from "@/lib/revenue-plan/switchback-data";
 import { BENCHMARKS, checkAdSets, toAdSetWeek } from "@/lib/mmp/payers";
+import { withErrorReport } from "@/lib/errors/server-report";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -129,7 +130,7 @@ function evaluate(
   return out;
 }
 
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   if (!checkCronAuth(req)) {
     return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
   }
@@ -270,3 +271,5 @@ export async function GET(req: Request) {
     plan,
   });
 }
+
+export const GET = withErrorReport("/api/cron/marketing-alerts", handleGET);

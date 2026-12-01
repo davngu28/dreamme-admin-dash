@@ -61,6 +61,7 @@ import {
   type Intent,
   type ReplyStatus,
 } from "@/lib/price-comment-replies";
+import { withErrorReport } from "@/lib/errors/server-report";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -186,7 +187,7 @@ interface IgComment {
   replies?: { data?: Array<{ username?: string }> };
 }
 
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   if (!checkCronAuth(req)) {
     return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
   }
@@ -547,3 +548,5 @@ export async function GET(req: Request) {
     return NextResponse.json({ ok: false, live, error: e instanceof Error ? e.message : String(e) }, { status: 500 });
   }
 }
+
+export const GET = withErrorReport("/api/cron/price-comment-replies", handleGET);

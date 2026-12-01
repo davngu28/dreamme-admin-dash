@@ -3,6 +3,7 @@ import { checkCronAuth } from "@/lib/auth-ingest";
 import { audiencesConfigured, runAudienceSync } from "@/lib/audiences";
 import { audienceSourceConfigured } from "@/lib/audience-subscribers";
 import { revenueCatConfigured } from "@/lib/vendors/revenuecat";
+import { withErrorReport } from "@/lib/errors/server-report";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,7 +16,7 @@ export const maxDuration = 300;
 //
 // Pass ?dry_run=1 to write nothing at all (snapshot/registry reads + read-only Meta
 // discovery still run) — safe to point at production.
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   if (!checkCronAuth(req)) {
     return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
   }
@@ -50,3 +51,5 @@ export async function GET(req: Request) {
     );
   }
 }
+
+export const GET = withErrorReport("/api/cron/refresh-audiences", handleGET);

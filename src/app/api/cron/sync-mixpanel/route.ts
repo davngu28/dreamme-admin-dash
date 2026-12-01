@@ -15,12 +15,13 @@ import { supportDbConfigured } from "@/lib/support/db";
 import { mixpanelConfigured } from "@/lib/vendors/mixpanel";
 import { MAX_SYNC_DAYS, syncMixpanelDaily } from "@/lib/mixpanel-daily";
 import { syncMixpanelDetail } from "@/lib/mixpanel-detail";
+import { withErrorReport } from "@/lib/errors/server-report";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   if (!checkCronAuth(req)) {
     return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
   }
@@ -38,3 +39,5 @@ export async function GET(req: Request) {
     return NextResponse.json({ ok: false, error: e instanceof Error ? e.message : String(e) }, { status: 500 });
   }
 }
+
+export const GET = withErrorReport("/api/cron/sync-mixpanel", handleGET);

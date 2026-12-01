@@ -32,8 +32,12 @@ export interface IssueLike {
   store_last_seen?: string | null;
 }
 
-/** Where events came from (err_source_of in migration 0125). */
-export type EventSource = "store" | "prerelease" | "simulator" | "canary";
+/** Where events came from (err_source_of, migrations 0125 and 0128). */
+export type EventSource = "store" | "server" | "prerelease" | "simulator" | "canary";
+/** Production sources: real phones on a store build, and the DAD's own server. Alerts count these. */
+const PRODUCTION = new Set<string>(["store", "server"]);
+/** A DAD server issue (server-report.ts sends platform "node"). */
+export const isServerIssue = (i: Pick<IssueLike, "platform">) => i.platform === "node";
 
 export interface DailyLike {
   issue_id: number;
@@ -57,7 +61,7 @@ export interface IssueView<T extends IssueLike = IssueLike> {
   regressed: boolean;
   spiking: boolean;
   crash: boolean;
-  /** Store-phone events per UTC day, same days as series. */
+  /** Production events (store phones, DAD server) per UTC day, same days as series. */
   storeSeries: number[];
   storeSpiking: boolean;
   /** Never seen on a store build: only test builds, simulators or emulators. */
@@ -68,7 +72,7 @@ export interface IssueView<T extends IssueLike = IssueLike> {
 
 /** A crash ended the app; handled=false from a native mechanism, or a fatal JS error. */
 export function isCrash(i: Pick<IssueLike, "handled" | "mechanism" | "platform">): boolean {
-  if (i.handled !== false) return false;
+  if (i.handled !== false || isServerIssue(i)) return false;
   const m = (i.mechanism ?? "").toLowerCase();
   return i.platform !== "javascript" || m === "onerror" || m === "globalhandlererrors";
 }
@@ -95,7 +99,7 @@ export function buildIssueViews<T extends IssueLike>(issues: T[], daily: DailyLi
     if (!s) byIssue.set(r.issue_id, (s = blank()));
     s[k] += r.events;
     const source = r.source ?? "store";
-    if (source === "store") {
+    if (PRODUCTION.has(source)) {
       let st = storeByIssue.get(r.issue_id);
       if (!st) storeByIssue.set(r.issue_id, (st = blank()));
       st[k] += r.events;
@@ -508,8 +512,22 @@ export function errorUrgents(
     });
   }
 
-  const fresh = live.filter((v) => within(storeFirst(v), DAY) && v.issue.status === "unresolved" && (storeUsers(v) >= 3 || storeEvents(v) >= 10));
+  // A server issue has no users and each one is a failing route or cron, so one event is enough.
+  const fresh = live.filter(
+    (v) => within(storeFirst(v), DAY) && v.issue.status === "unresolved" && (storeUsers(v) >= 3 || storeEvents(v) >= 10 || (isServerIssue(v.issue) && storeEvents(v) >= 1)),
+  );
   for (const v of fresh.slice(0, 3)) {
+    if (isServerIssue(v.issue)) {
+      out.push({
+        id: `errors:new:${v.issue.id}`,
+        fingerprint: "warning",
+        level: "warning",
+        title: `New server error: ${v.issue.title.slice(0, 90)}`,
+        detail: `${plural(storeEvents(v), "time")} on the dashboard's server since it first appeared${v.issue.culprit ? ` (${v.issue.culprit})` : ""}.`,
+        link,
+      });
+      continue;
+    }
     const critical = storeUsers(v) >= 25 || (v.crash && storeUsers(v) >= 3);
     out.push({
       id: `errors:new:${v.issue.id}`,
@@ -533,7 +551,7 @@ export function errorUrgents(
       fingerprint: v.issue.regressed_at ?? "",
       level: "warning",
       title: `${v.issue.status_changed_by === "snooze ended" ? "Back after a snooze" : "Came back after it was resolved"}: ${v.issue.title.slice(0, 80)}`,
-      detail: `${plural(v.storeSeries.at(-1) ?? 0, "event")} on store phones today.`,
+      detail: `${plural(v.storeSeries.at(-1) ?? 0, "event")} ${isServerIssue(v.issue) ? "on the dashboard's server" : "on store phones"} today.`,
       link,
     });
   }

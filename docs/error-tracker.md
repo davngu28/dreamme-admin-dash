@@ -98,3 +98,16 @@ Sentry's "release health" needs sessions, and the app keeps them off on purpose 
 - A snooze that ends sets `regressed_at` and `status_changed_by = 'snooze ended'`, so it shows as "Came back" and alerts as "Back after a snooze".
 - Every status change clears the fields of the other kinds (`statusPatch` in `view.ts`). The version key is built in TS (`versionKey` in `event.ts`) and compared in SQL as `integer[]`.
 - The issue list falls back to the 0125 column set when the new columns are missing, so the tab works whichever of Vercel and db-migrate finishes first.
+
+### Server errors: the DAD reports its own failures (0128)
+
+- `src/lib/errors/server-report.ts`:
+  - `withErrorReport(route, handler)` wraps a route handler. A thrown error or a 5xx answer is reported, then passed on unchanged. All 41 cron routes use it (`export const GET = withErrorReport("/api/cron/<name>", handleGET)`); `error-watch` is left out on purpose.
+  - `src/instrumentation.ts` (`onRequestError`) reports anything else a route, page or server action throws. The import of the reporter must stay inside `if (process.env.NEXT_RUNTIME === "nodejs") { ... }`: the file is also compiled for the edge runtime, and an early `return` instead of that block breaks `next build` ("Reading from node:crypto is not handled").
+- Events are Sentry-shaped (`platform: "node"`, release `dad@<commit>`, tags `runtime`, `route`, `kind`, `status`) and go straight to `err_ingest` with `server: true`. The public envelope route never sets that field, so nobody holding the app's public key can pose as the server.
+- **Source `server`** = `server: true` and `environment: production`. A preview or local run counts as `prerelease`. Reporting is off outside production anyway, unless `ERRORS_SERVER_REPORT=1` (and `=0` turns it off in production).
+- **Grouping:** fingerprint `dad-server | route | error type | normalized message`. Without the explicit fingerprint a server "TypeError: fetch failed" would merge into the app's JavaScript issue, because `summarize` groups `node` with `javascript`. A 5xx answer is titled `HTTP 500: <the answer's error text>`.
+- **Throttle (per server instance):** the same failure once a minute, 20 reports a minute in all. The tracker's own routes (`/api/errors*`, the envelope, `error-watch`, `error-digest`, `/api/health`) never report, so a failing tracker can't report into itself.
+- **Counts as production.** Server events add to the issue's `store_events` / `store_first_seen` / `store_last_seen` (read `store_*` as "production"), so the same alerts cover them. A new server issue alerts after one event (no users to count); an app issue still needs 3 users or 10 events.
+- **Errors tab:** a "Server" filter, the culprit is the route, Users shows a dash. "Resolve in next version" and "until N more users" are not offered.
+- **Not covered:** a cron that answers 200 with `{ ok: false }`, a function that is killed at its time limit, and Supabase edge functions (follow-up).

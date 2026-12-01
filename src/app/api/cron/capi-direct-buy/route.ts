@@ -20,6 +20,7 @@ import { NextResponse } from "next/server";
 import { checkCronAuth } from "@/lib/auth-ingest";
 import { resolveMeta } from "@/lib/meta-resolve";
 import { DIRECT_BUY_PRODUCTS, eligibleDirectBuys, startTrialEvent, type DirectBuyRow } from "@/lib/capi-direct-buy";
+import { withErrorReport } from "@/lib/errors/server-report";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -67,7 +68,7 @@ const logRow = (r: DirectBuyRow, status: string, metaResponse: unknown = null) =
   meta_response: metaResponse,
 });
 
-export async function GET(req: Request) {
+async function handleGET(req: Request) {
   if (!checkCronAuth(req)) {
     return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
   }
@@ -180,3 +181,5 @@ export async function GET(req: Request) {
     ...(testEventCode ? { test_event_code: testEventCode } : {}),
   });
 }
+
+export const GET = withErrorReport("/api/cron/capi-direct-buy", handleGET);
