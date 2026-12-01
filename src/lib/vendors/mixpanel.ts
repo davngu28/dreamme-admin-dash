@@ -59,6 +59,23 @@ interface SegmentationResponse {
   };
 }
 
+/**
+ * The reason out of a Mixpanel error body. Mixpanel answers
+ * {"request": "<the whole query string>", "status": "error", "error": "<why>"},
+ * so cutting the raw text to 200 characters kept the request and lost the
+ * reason. Put the reason first; fall back to the text without the request.
+ */
+export function mixpanelErrorText(raw: string): string {
+  try {
+    const body = JSON.parse(raw) as Record<string, unknown>;
+    const reason = body.error ?? body.message ?? body.detail;
+    if (typeof reason === "string" && reason.trim()) return reason.trim().slice(0, 300);
+  } catch {
+    // Not JSON (an HTML error page, a truncated body): use the text itself.
+  }
+  return raw.replace(/"request":\s*"(?:[^"\\]|\\.)*",?\s*/, "").replace(/\s+/g, " ").trim().slice(0, 300);
+}
+
 async function query<T>(path: string, params: Record<string, string>): Promise<T> {
   if (!mixpanelConfigured()) {
     throw new Error(
@@ -80,7 +97,7 @@ async function query<T>(path: string, params: Record<string, string>): Promise<T
       cache: "no-store",
     });
     if (res.ok) return (await res.json()) as T;
-    const text = (await res.text()).slice(0, 200);
+    const text = mixpanelErrorText(await res.text());
     if (!RETRYABLE.has(res.status) || attempt >= 2) {
       throw new Error(`Mixpanel ${res.status}: ${text}`);
     }
@@ -198,7 +215,7 @@ export async function jql<T>(script: string, params: Record<string, unknown>): P
       if (!Array.isArray(body)) throw new Error("Mixpanel JQL returned something other than rows");
       return body as T[];
     }
-    const text = (await res.text()).slice(0, 300);
+    const text = mixpanelErrorText(await res.text());
     if (!RETRYABLE.has(res.status) || attempt >= 2) {
       throw new Error(`Mixpanel JQL ${res.status}: ${text}`);
     }
