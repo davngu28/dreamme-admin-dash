@@ -43,8 +43,8 @@ function flags(v: IssueView<IssueRow>) {
       {v.regressed && <Flag kind="warning">Came back</Flag>}
       {v.isNew && <Flag kind="info">New</Flag>}
       {v.testOnly && <Flag kind="neutral">Test builds only</Flag>}
-      {v.issue.status === "resolved" && <Flag kind="neutral">Resolved</Flag>}
-      {v.issue.status === "ignored" && <Flag kind="neutral">Ignored</Flag>}
+      {v.issue.status === "resolved" && <Flag kind="neutral">{v.issue.resolved_in_version ? `Resolved after ${v.issue.resolved_in_version}` : "Resolved"}</Flag>}
+      {v.issue.status === "ignored" && <Flag kind="neutral">{v.issue.snooze_until || v.issue.snooze_until_users != null ? "Snoozed" : "Ignored"}</Flag>}
     </>
   );
 }

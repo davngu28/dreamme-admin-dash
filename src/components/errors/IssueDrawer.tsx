@@ -14,10 +14,14 @@ import { controlStyle } from "../competitor-ads/parts";
 import type { DailyRow, EventRow, IssueRow } from "@/lib/errors/store";
 import type { ExceptionValue, Frame } from "@/lib/errors/event";
 import { isBundleFrame } from "@/lib/errors/frames";
+import { statusNote, type StatusAction } from "@/lib/errors/view";
+import { IssueActions } from "./IssueActions";
 import { ago, Bars, Flag, n, PLATFORM_LABEL, shortRelease, when } from "./shared";
 
 interface Detail {
   issue: IssueRow;
+  /** Newest app version known; "resolve in next version" waits for a newer one. */
+  newestVersion?: string | null;
   daily: DailyRow[];
   samples: Omit<EventRow, "payload" | "symbolicated">[];
   event: EventRow | null;
@@ -145,16 +149,24 @@ export function IssueDrawer({ issueId, onClose, onChanged }: { issueId: number |
     };
   }, [issueId, eventId]);
 
-  const setStatus = async (status: IssueRow["status"]) => {
+  const setStatus = async (action: StatusAction) => {
     if (!d) return;
     setBusy(true);
     try {
-      const res = await fetch(`/api/errors/issue/${d.issue.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status }) });
+      const res = await fetch(`/api/errors/issue/${d.issue.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(action) });
       const b = await res.json();
       if (!b.ok) throw new Error(b.error ?? "Could not update");
       setD({ ...d, issue: b.issue });
       onChanged(b.issue);
-      toast(status === "resolved" ? "Resolved. It reopens if it happens again." : status === "ignored" ? "Ignored. It stays out of the lists and alerts." : "Reopened");
+      toast(
+        action.status === "unresolved"
+          ? "Reopened"
+          : action.status === "resolved"
+            ? b.issue.resolved_in_version
+              ? `Resolved. It only reopens from a version newer than ${b.issue.resolved_in_version}.`
+              : "Resolved. It reopens if it happens again."
+            : (statusNote(b.issue, new Date()) ?? "Ignored. It stays out of the lists and alerts."),
+      );
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e));
     } finally {
@@ -205,31 +217,17 @@ export function IssueDrawer({ issueId, onClose, onChanged }: { issueId: number |
             <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 6 }}>
               <span style={{ font: "400 12.5px var(--font-ui)", color: "var(--ink-3)" }}>{PLATFORM_LABEL[issue.platform ?? ""] ?? issue.platform}</span>
               {issue.handled === false && <Flag kind="danger">Not handled</Flag>}
-              {issue.status !== "unresolved" && <Flag kind="neutral">{issue.status === "resolved" ? "Resolved" : "Ignored"}</Flag>}
+              {issue.status !== "unresolved" && <Flag kind="neutral">{statusNote(issue, new Date()) ?? (issue.status === "resolved" ? "Resolved" : "Ignored")}</Flag>}
               {issue.regressed_at && issue.status === "unresolved" && <Flag kind="warning">Came back {ago(issue.regressed_at)}</Flag>}
             </div>
             <h2 style={{ font: "650 20px/1.3 var(--font-display)", color: "var(--ink)", margin: 0, overflowWrap: "anywhere" }}>{issue.title}</h2>
             {issue.culprit && <div style={{ font: "400 13px var(--font-mono)", color: "var(--ink-3)", marginTop: 6, overflowWrap: "anywhere" }}>{issue.culprit}</div>}
 
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 16 }}>
-              {issue.status === "unresolved" ? (
-                <>
-                  <Button size="sm" variant="primary" icon={<Icons.Check />} disabled={busy} onClick={() => void setStatus("resolved")}>
-                    Resolve
-                  </Button>
-                  <Button size="sm" variant="secondary" disabled={busy} onClick={() => void setStatus("ignored")}>
-                    Ignore
-                  </Button>
-                </>
-              ) : (
-                <Button size="sm" variant="secondary" disabled={busy} onClick={() => void setStatus("unresolved")}>
-                  Reopen
-                </Button>
-              )}
+            <IssueActions issue={issue} newestVersion={d.newestVersion ?? null} busy={busy} onAction={(a) => void setStatus(a)}>
               <Button size="sm" variant="ghost" icon={<Icons.Copy />} onClick={() => copy(summaryText(d))}>
                 Copy for a ticket
               </Button>
-            </div>
+            </IssueActions>
 
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: 16, marginTop: 22 }}>
               <Fact label="Events" value={n(issue.event_count)} />

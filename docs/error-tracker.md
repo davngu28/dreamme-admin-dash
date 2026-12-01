@@ -54,7 +54,7 @@ that has gone quiet, show up in the Overview's "Needs attention".
 - **No device has sent to it.** Tested with the real `@sentry/core` 10.30 client, `sentry-cli send-event`, and hand-built envelopes shaped like sentry-cocoa's (gzip, `X-Sentry-Auth`, length-prefixed items, an attachment, a session item). A real iOS and Android build should be pointed at a preview deployment before the DSN ships.
 - **Hermes column semantics:** frames are resolved as line, column-1 into the uploaded map, the same as Sentry's generic JS path. Checked against a synthetic map only. Confirm on the first real event with an uploaded map.
 - **Native iOS crashes are not symbolicated** (no dSYM handling). Function names on native frames are whatever the device resolves itself; Sentry's copies were symbolicated server-side, so a device may send fewer names, and grouping then falls back to the image name. Use Xcode Organizer for the readable native stack.
-- **Resolve bounces on any new event.** Old app versions keep sending, and an OTA fix keeps the same release string, so resolving a bug that still fires on old versions brings it straight back ("came back" alert).
+- **Plain Resolve bounces on any new event.** Old app versions keep sending, so resolving a bug that still fires on old versions brings it straight back ("came back" alert). Use "Resolve in next version" for that (migration 0127, below). An OTA fix keeps the same release string, so it can only be handled with the plain Resolve.
 - **Old app versions keep reporting to sentry.io.** Only versions with the new DSN appear here.
 
 ## Error watch: is reporting working? (migration 0125, Dec 2026)
@@ -84,3 +84,17 @@ Sentry's "release health" needs sessions, and the app keeps them off on purpose 
 - **Errors tab:** "Crash-free users by version" (7 days, newest version first, share of users, crashed people per day on one scale). A version with under 200 user-days is shown with "too few people to judge".
 - **Alerts** (`crashFreeUrgents`, through the same email + Overview path), judged on yesterday plus today so far, only with 200+ user-days and 5+ people crashed: under 99% crash-free is a warning (Play's bad-behaviour line is 1.09% of daily users), under 97% with 10+ crashed is critical, and the newest version crashing at least twice as often as the one before it (and half a point worse) is a warning.
 - Not split by iOS / Android: Mixpanel users per version are not fetched per platform yet. `err_crash_users.platform` is stored for when they are.
+
+### Resolve in next version, snooze, ignore until more users (0127)
+
+- **Resolve** (as before): reopens on any new event, with `regressed_at` set.
+- **Resolve in next version:** stores the newest app version known at that moment (`resolved_in_version`, and `resolved_version_key` as four integers). The issue only reopens from a version that is newer by number (1.10.0 > 1.9.0), so reports from old versions stay quiet. This is Sentry's "resolved in next release" with semver ordering. "Newest known" is the highest of Mixpanel's versions with users this week, the newest store/test release that reported, and the issue's own last release.
+  - An event with no readable version reopens the issue, so nothing stays hidden by accident.
+  - A test build of a newer version reopens it too: the fix isn't in that build.
+  - Not offered on server issues (no app version).
+- **Snooze N days** (`snooze_until`): status `ignored`; the first event after that time reopens it. With no new event it stays ignored and the drawer says "Snooze over, reopens on the next report".
+- **Until N more users hit it** (`snooze_until_users` = users now + N): reopens when `user_count` reaches it. Not offered on server issues (no users).
+- **Ignore for good:** as before.
+- A snooze that ends sets `regressed_at` and `status_changed_by = 'snooze ended'`, so it shows as "Came back" and alerts as "Back after a snooze".
+- Every status change clears the fields of the other kinds (`statusPatch` in `view.ts`). The version key is built in TS (`versionKey` in `event.ts`) and compared in SQL as `integer[]`.
+- The issue list falls back to the 0125 column set when the new columns are missing, so the tab works whichever of Vercel and db-migrate finishes first.

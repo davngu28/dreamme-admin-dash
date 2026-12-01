@@ -11,7 +11,14 @@ export interface IssueLike {
   culprit: string | null;
   platform: string | null;
   status: "unresolved" | "resolved" | "ignored";
+  /** "regression", "snooze ended", or who changed it by hand. */
+  status_changed_by?: string | null;
   regressed_at: string | null;
+  /** Migration 0127: resolved until a version newer than this one reports it. */
+  resolved_in_version?: string | null;
+  /** Migration 0127: ignored until this time / until user_count reaches this. */
+  snooze_until?: string | null;
+  snooze_until_users?: number | null;
   first_seen: string;
   last_seen: string;
   event_count: number;
@@ -114,6 +121,82 @@ export function buildIssueViews<T extends IssueLike>(issues: T[], daily: DailyLi
       onTestPhone: testPhone.has(issue.id),
     };
   });
+}
+
+/** How an issue was put aside, in words, or null for a plain status. */
+export function statusNote(i: Pick<IssueLike, "status" | "resolved_in_version" | "snooze_until" | "snooze_until_users" | "user_count">, now: Date): string | null {
+  if (i.status === "resolved" && i.resolved_in_version) return `Resolved for versions after ${i.resolved_in_version}`;
+  if (i.status !== "ignored") return null;
+  const parts: string[] = [];
+  if (i.snooze_until) {
+    parts.push(
+      Date.parse(i.snooze_until) <= now.getTime()
+        ? "Snooze over, reopens on the next report"
+        : `Snoozed until ${new Date(i.snooze_until).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/New_York" })}`,
+    );
+  }
+  if (i.snooze_until_users != null) {
+    const more = Math.max(0, i.snooze_until_users - i.user_count);
+    parts.push(`${parts.length ? "or" : "Ignored"} until ${more.toLocaleString("en-US")} more ${more === 1 ? "user hits" : "users hit"} it`);
+  }
+  return parts.length ? parts.join(" ") : null;
+}
+
+/** What a status change asks for (PATCH /api/errors/issue/:id). */
+export type StatusAction =
+  | { status: "unresolved" }
+  | { status: "resolved"; nextVersion?: boolean }
+  | { status: "ignored"; days?: number; moreUsers?: number };
+
+export const SNOOZE_DAYS = [1, 7, 30] as const;
+export const SNOOZE_USERS = [10, 100] as const;
+
+/** Read a PATCH body into a StatusAction, or null when it is not one. */
+export function parseStatusAction(body: unknown): StatusAction | null {
+  const b = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
+  if (b.status === "unresolved") return { status: "unresolved" };
+  if (b.status === "resolved") return b.nextVersion === true ? { status: "resolved", nextVersion: true } : { status: "resolved" };
+  if (b.status !== "ignored") return null;
+  const whole = (v: unknown, max: number) => (typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= max ? v : null);
+  if (b.days !== undefined && whole(b.days, 365) == null) return null;
+  if (b.moreUsers !== undefined && whole(b.moreUsers, 100_000) == null) return null;
+  const out: StatusAction = { status: "ignored" };
+  if (b.days !== undefined) out.days = b.days as number;
+  if (b.moreUsers !== undefined) out.moreUsers = b.moreUsers as number;
+  return out;
+}
+
+/**
+ * The columns a status change writes. Every change clears the fields of the
+ * other kinds, so a reopened or re-resolved issue carries nothing stale.
+ * `newestVersion` is the newest app version known right now (null = unknown,
+ * which turns "next version" into a plain resolve).
+ */
+export function statusPatch(action: StatusAction, ctx: { now: Date; by: string; userCount: number; newestVersion: string | null; newestKey: number[] | null }) {
+  const base = {
+    status: action.status,
+    status_changed_at: ctx.now.toISOString(),
+    status_changed_by: ctx.by,
+    resolved_in_version: null as string | null,
+    resolved_version_key: null as number[] | null,
+    snooze_until: null as string | null,
+    snooze_until_users: null as number | null,
+  };
+  if (action.status === "resolved" && action.nextVersion && ctx.newestVersion && ctx.newestKey) {
+    base.resolved_in_version = ctx.newestVersion;
+    base.resolved_version_key = ctx.newestKey;
+  }
+  if (action.status === "ignored") {
+    if (action.days) base.snooze_until = new Date(ctx.now.getTime() + action.days * DAY).toISOString();
+    if (action.moreUsers) base.snooze_until_users = ctx.userCount + action.moreUsers;
+  }
+  return base;
+}
+
+/** The newest of some version strings, by number. Null when none is a plain version. */
+export function newestVersion(versions: (string | null | undefined)[]): string | null {
+  const ok = versions.filter((v): v is string => !!v && /^\d+(\.\d+){0,3}$/.test(v));
+  return ok.sort(compareVersionsDesc)[0] ?? null;
 }
 
 export type Connection =
@@ -449,7 +532,7 @@ export function errorUrgents(
       id: `errors:regressed:${v.issue.id}`,
       fingerprint: v.issue.regressed_at ?? "",
       level: "warning",
-      title: `Came back after it was resolved: ${v.issue.title.slice(0, 80)}`,
+      title: `${v.issue.status_changed_by === "snooze ended" ? "Back after a snooze" : "Came back after it was resolved"}: ${v.issue.title.slice(0, 80)}`,
       detail: `${plural(v.storeSeries.at(-1) ?? 0, "event")} on store phones today.`,
       link,
     });

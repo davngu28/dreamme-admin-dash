@@ -176,6 +176,8 @@ export interface Summary {
   crash: boolean;
   /** The app version as Mixpanel reports it ("1.6.0"), from the release string. */
   version: string | null;
+  /** The version as comparable numbers, for "resolved in next version" (versionKey). */
+  version_key: number[] | null;
 }
 
 /** Hangs and ANRs: Sentry ends those sessions as "abnormal", not "crashed". */
@@ -198,6 +200,18 @@ export function appVersionOf(release: string | null): string | null {
   if (!release) return null;
   const v = (release.includes("@") ? release.slice(release.lastIndexOf("@") + 1) : release).split("+")[0].trim();
   return /^\d+(\.\d+){0,3}$/.test(v) ? v : null;
+}
+
+/**
+ * "1.6.0" -> [1, 6, 0, 0]: four numbers, so Postgres can compare two versions
+ * as integer arrays (1.10.0 > 1.9.0, and 1.6 equals 1.6.0). Null when the
+ * version is not plain numbers.
+ */
+export function versionKey(version: string | null): number[] | null {
+  if (!version || !/^\d+(\.\d+){0,3}$/.test(version)) return null;
+  const parts = version.split(".").map((x) => Math.min(parseInt(x, 10), 1_000_000));
+  while (parts.length < 4) parts.push(0);
+  return parts;
 }
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -269,6 +283,7 @@ export function summarize(event: Json, now = new Date()): Summary {
     user_key: userKey,
     crash: isCrashEvent(exceptions, str(event.level)),
     version: appVersionOf(str(event.release)),
+    version_key: versionKey(appVersionOf(str(event.release))),
   };
 }
 
