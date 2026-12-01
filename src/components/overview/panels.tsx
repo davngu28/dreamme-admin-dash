@@ -339,18 +339,28 @@ export function OpsPanel({ ops }: { ops: OpsCheck[] | null }) {
                         : "var(--ink-4)",
                 }}
               />
-              <span
-                style={{
-                  font: "500 12.5px var(--font-ui)",
-                  color: "var(--ink-2)",
-                  flex: 1,
-                  minWidth: 0,
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                  whiteSpace: "nowrap",
-                }}
-              >
-                {o.label}
+              <span style={{ flex: 1, minWidth: 0, display: "grid", gap: 1 }}>
+                <span
+                  style={{
+                    font: "500 12.5px var(--font-ui)",
+                    color: "var(--ink-2)",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {o.label}
+                </span>
+                {o.note && (
+                  <span
+                    style={{
+                      font: "400 11.5px var(--font-ui)",
+                      color: o.state === "ok" ? "var(--ink-3)" : "var(--warning-text)",
+                    }}
+                  >
+                    {o.note}
+                  </span>
+                )}
               </span>
               <span
                 style={{
@@ -360,7 +370,7 @@ export function OpsPanel({ ops }: { ops: OpsCheck[] | null }) {
                   flex: "none",
                 }}
               >
-                {o.state === "missing" ? "no data" : relTime(o.lastAt)}
+                {o.lastAt ? relTime(o.lastAt) : o.state === "missing" ? "no data" : "none yet"}
               </span>
             </div>
           ))}

@@ -17,12 +17,22 @@ export interface IssueLike {
   user_count: number;
   handled: boolean | null;
   mechanism: string | null;
+  /** From real phones on a store build (migration 0125). Missing = treat everything as store. */
+  store_events?: number;
+  store_users?: number;
+  store_first_seen?: string | null;
+  store_last_seen?: string | null;
 }
+
+/** Where events came from (err_source_of in migration 0125). */
+export type EventSource = "store" | "prerelease" | "simulator" | "canary";
 
 export interface DailyLike {
   issue_id: number;
   day: string;
   events: number;
+  /** Missing on rows read before 0125; counted as store. */
+  source?: string;
 }
 
 export const SERIES_DAYS = 14;
@@ -39,6 +49,13 @@ export interface IssueView<T extends IssueLike = IssueLike> {
   regressed: boolean;
   spiking: boolean;
   crash: boolean;
+  /** Store-phone events per UTC day, same days as series. */
+  storeSeries: number[];
+  storeSpiking: boolean;
+  /** Never seen on a store build: only test builds, simulators or emulators. */
+  testOnly: boolean;
+  /** Seen on a test build on a real phone (not a simulator) today or yesterday. */
+  onTestPhone: boolean;
 }
 
 /** A crash ended the app; handled=false from a native mechanism, or a fatal JS error. */
@@ -59,16 +76,28 @@ export function isSpiking(series: number[]): boolean {
 export function buildIssueViews<T extends IssueLike>(issues: T[], daily: DailyLike[], now: Date): IssueView<T>[] {
   const days = Array.from({ length: SERIES_DAYS }, (_, k) => dayKey(now.getTime() - (SERIES_DAYS - 1 - k) * DAY));
   const index = new Map(days.map((d, k) => [d, k]));
+  const blank = () => new Array<number>(SERIES_DAYS).fill(0);
   const byIssue = new Map<number, number[]>();
+  const storeByIssue = new Map<number, number[]>();
+  const testPhone = new Set<number>();
   for (const r of daily) {
     const k = index.get(r.day);
     if (k == null) continue;
     let s = byIssue.get(r.issue_id);
-    if (!s) byIssue.set(r.issue_id, (s = new Array(SERIES_DAYS).fill(0)));
+    if (!s) byIssue.set(r.issue_id, (s = blank()));
     s[k] += r.events;
+    const source = r.source ?? "store";
+    if (source === "store") {
+      let st = storeByIssue.get(r.issue_id);
+      if (!st) storeByIssue.set(r.issue_id, (st = blank()));
+      st[k] += r.events;
+    } else if (source === "prerelease" && k >= SERIES_DAYS - 2) {
+      testPhone.add(r.issue_id);
+    }
   }
   return issues.map((issue) => {
-    const series = byIssue.get(issue.id) ?? new Array(SERIES_DAYS).fill(0);
+    const series = byIssue.get(issue.id) ?? blank();
+    const storeSeries = storeByIssue.get(issue.id) ?? blank();
     return {
       issue,
       series,
@@ -78,6 +107,10 @@ export function buildIssueViews<T extends IssueLike>(issues: T[], daily: DailyLi
       regressed: !!issue.regressed_at && now.getTime() - Date.parse(issue.regressed_at) <= 7 * DAY && issue.status === "unresolved",
       spiking: issue.status !== "ignored" && isSpiking(series),
       crash: isCrash(issue),
+      storeSeries,
+      storeSpiking: issue.status !== "ignored" && isSpiking(storeSeries),
+      testOnly: issue.store_events === 0,
+      onTestPhone: testPhone.has(issue.id),
     };
   });
 }
@@ -97,63 +130,226 @@ export function connectionState(issues: Pick<IssueLike, "last_seen">[], now: Dat
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 
+// ---------------------------------------------------------------------------
+// Is reporting working? (Overview rows, alerts and the alert emails.)
+
+/** The first app version whose reports come here (DreamMe PR #77). */
+export const MIN_REPORTING_VERSION = "1.6.0";
 /**
- * Overview "Needs attention" items:
- *  - a new issue (first seen in the last 24 h) hitting at least 3 users or 10
- *    events (critical at 25 users, or any new crash with 3+ users);
- *  - a resolved issue that came back in the last 24 h;
- *  - an issue spiking today;
- *  - the tracker gone quiet (no events in 24 h after receiving some).
+ * Reports a store user sends a day, on average. Sentry, Oct 23 - Nov 8 2026:
+ * about 30 events a day besides DREAMME-H, from ~2,300 daily users (0.013).
+ * Rounded down so a quiet day doesn't cry wolf.
  */
-export function errorUrgents(views: IssueView[], connection: Connection, now: Date): UrgentAlert[] {
+export const EXPECTED_REPORTS_PER_USER_DAY = 0.01;
+/** The self-test runs every 15 minutes; two misses in a row is a failure. */
+export const SELF_TEST_STALE_MINUTES = 40;
+/** Silence is judged over at most this long; 24 h when no store report ever came. */
+const SILENCE_WINDOW_HOURS = 48;
+const NEVER_SEEN_WINDOW_HOURS = 24;
+
+export interface Heartbeat {
+  source: string;
+  last_at: string;
+  last_release: string | null;
+  events: number;
+}
+
+export interface VersionUsers {
+  day: string;
+  version: string;
+  users: number;
+}
+
+export interface ErrorHealth {
+  selfTest: { lastAt: string | null; ok: boolean };
+  store: { lastAt: string | null; reportsYesterday: number };
+  /** People a day on reporting versions (bigger of Mixpanel's two newest days; null = not fetched yet). */
+  users: { day: string | null; count: number | null };
+  /** Reports expected during the current silence; null while reports are arriving. */
+  silence: { hours: number; expected: number; level: "critical" | "warning" | null } | null;
+}
+
+/** "1.6.0" >= "1.5.10" and so on. Non-numeric parts count as 0. */
+export function versionAtLeast(v: string, min: string): boolean {
+  const a = v.split(".").map((x) => parseInt(x, 10) || 0);
+  const b = min.split(".").map((x) => parseInt(x, 10) || 0);
+  for (let k = 0; k < Math.max(a.length, b.length); k++) {
+    if ((a[k] ?? 0) !== (b[k] ?? 0)) return (a[k] ?? 0) > (b[k] ?? 0);
+  }
+  return true;
+}
+
+export function computeHealth(inp: { heartbeats: Heartbeat[]; versionUsers: VersionUsers[]; daily: DailyLike[] }, now: Date): ErrorHealth {
+  const hb = (s: EventSource) => inp.heartbeats.find((h) => h.source === s) ?? null;
+  const canary = hb("canary");
+  const store = hb("store");
+  const yesterday = dayKey(now.getTime() - DAY);
+  const reportsYesterday = inp.daily
+    .filter((r) => r.day === yesterday && (r.source ?? "store") === "store")
+    .reduce((s, r) => s + r.events, 0);
+
+  // Today is partial, so take the bigger of the two newest days.
+  const perDay = new Map<string, number>();
+  for (const r of inp.versionUsers) {
+    if (!perDay.has(r.day)) perDay.set(r.day, 0);
+    if (versionAtLeast(r.version, MIN_REPORTING_VERSION)) perDay.set(r.day, (perDay.get(r.day) ?? 0) + r.users);
+  }
+  const newest = [...perDay.entries()].sort((a, b) => (a[0] < b[0] ? 1 : -1)).slice(0, 2);
+  const best = newest.reduce<[string, number] | null>((m, e) => (!m || e[1] > m[1] ? e : m), null);
+  const newestDay = best?.[0] ?? null;
+  const count = best ? best[1] : null;
+
+  const sinceStore = store ? (now.getTime() - Date.parse(store.last_at)) / 3_600_000 : Infinity;
+  let silence: ErrorHealth["silence"] = null;
+  if (count != null && sinceStore >= 1) {
+    const hours = Math.min(sinceStore, store ? SILENCE_WINDOW_HOURS : NEVER_SEEN_WINDOW_HOURS);
+    const expected = (count * EXPECTED_REPORTS_PER_USER_DAY * hours) / 24;
+    silence = { hours, expected, level: expected >= 15 ? "critical" : expected >= 5 ? "warning" : null };
+  }
+
+  return {
+    selfTest: {
+      lastAt: canary?.last_at ?? null,
+      ok: !!canary && now.getTime() - Date.parse(canary.last_at) <= SELF_TEST_STALE_MINUTES * 60_000,
+    },
+    store: { lastAt: store?.last_at ?? null, reportsYesterday },
+    users: { day: newestDay, count },
+    silence,
+  };
+}
+
+/**
+ * Alerts for the Overview "Needs attention" panel and the alert emails. Store
+ * phones only, except the test-build line (Overview only, never emailed):
+ *  - the self-test failing (the DAD isn't accepting reports);
+ *  - a new issue on store phones in the last 24 h, hitting 3+ users or 10+
+ *    events (critical at 25 users, or a crash with 3+ users);
+ *  - a resolved issue that came back on store phones;
+ *  - an issue spiking on store phones today;
+ *  - silence: store phones should have sent 5+ reports by now and sent none
+ *    (critical at 15);
+ *  - a new issue seen on a test build on a real phone (ahead of release).
+ */
+export function errorUrgents(views: IssueView[], health: ErrorHealth, now: Date, opts: { mailer?: boolean } = {}): UrgentAlert[] {
   const out: UrgentAlert[] = [];
   // The Overview opens tabs by id only; the Errors tab lists new, regressed
   // and spiking issues first, so the one named here is at the top.
-  const link = (_id?: number) => ({ tab: "errors", label: "Errors" });
+  const link = { tab: "errors", label: "Errors" };
   const live = views.filter((v) => v.issue.status !== "ignored");
-  const fresh = live.filter(
-    (v) => now.getTime() - Date.parse(v.issue.first_seen) <= DAY && v.issue.status === "unresolved" && (v.issue.user_count >= 3 || v.issue.event_count >= 10),
-  );
+  // Issues read before migration 0125 have no store columns: count them whole.
+  const legacy = (v: IssueView) => v.issue.store_events === undefined;
+  const storeUsers = (v: IssueView) => (legacy(v) ? v.issue.user_count : v.issue.store_users ?? 0);
+  const storeEvents = (v: IssueView) => (legacy(v) ? v.issue.event_count : v.issue.store_events ?? 0);
+  const storeFirst = (v: IssueView) => (legacy(v) ? v.issue.first_seen : v.issue.store_first_seen ?? null);
+  const within = (iso: string | null | undefined, ms: number) => !!iso && now.getTime() - Date.parse(iso) <= ms;
+
+  if (!health.selfTest.lastAt) {
+    out.push({
+      id: "errors:watch-not-running",
+      fingerprint: "never",
+      level: "warning",
+      title: "The error watch hasn't run yet",
+      detail: "It should run every 15 minutes (pg_cron 'err-watch'). Until it does, nothing checks the tracker or emails error alerts.",
+      link,
+    });
+  } else if (!health.selfTest.ok) {
+    out.push({
+      id: "errors:self-test",
+      fingerprint: health.selfTest.lastAt,
+      level: "critical",
+      title: "The error tracker isn't accepting reports",
+      detail: `Its self-test last got through ${relAgo(now, health.selfTest.lastAt)}. App crashes and errors are being lost until it's fixed.`,
+      link,
+    });
+  }
+
+  const fresh = live.filter((v) => within(storeFirst(v), DAY) && v.issue.status === "unresolved" && (storeUsers(v) >= 3 || storeEvents(v) >= 10));
   for (const v of fresh.slice(0, 3)) {
-    const critical = v.issue.user_count >= 25 || (v.crash && v.issue.user_count >= 3);
+    const critical = storeUsers(v) >= 25 || (v.crash && storeUsers(v) >= 3);
     out.push({
       id: `errors:new:${v.issue.id}`,
       fingerprint: critical ? "critical" : "warning",
       level: critical ? "critical" : "warning",
       title: `New ${v.crash ? "crash" : "error"}: ${v.issue.title.slice(0, 90)}`,
-      detail: `${plural(v.issue.user_count, "user")}, ${plural(v.issue.event_count, "event")} since it first appeared.`,
-      link: link(v.issue.id),
+      detail: `${plural(storeUsers(v), "user")}, ${plural(storeEvents(v), "event")} on store phones since it first appeared.`,
+      link,
     });
   }
-  for (const v of live.filter((v) => v.issue.regressed_at && now.getTime() - Date.parse(v.issue.regressed_at) <= DAY && v.issue.status === "unresolved").slice(0, 3)) {
+
+  const cameBack = live.filter(
+    (v) =>
+      within(v.issue.regressed_at, DAY) &&
+      v.issue.status === "unresolved" &&
+      (legacy(v) || Date.parse(v.issue.store_last_seen ?? "1970-01-01") >= Date.parse(v.issue.regressed_at ?? "")),
+  );
+  for (const v of cameBack.slice(0, 3)) {
     out.push({
       id: `errors:regressed:${v.issue.id}`,
       fingerprint: v.issue.regressed_at ?? "",
       level: "warning",
       title: `Came back after it was resolved: ${v.issue.title.slice(0, 80)}`,
-      detail: `${plural(v.today, "event")} today.`,
-      link: link(v.issue.id),
+      detail: `${plural(v.storeSeries.at(-1) ?? 0, "event")} on store phones today.`,
+      link,
     });
   }
-  for (const v of live.filter((v) => v.spiking).slice(0, 3)) {
+
+  for (const v of live.filter((v) => v.storeSpiking).slice(0, 3)) {
     out.push({
       id: `errors:spike:${v.issue.id}`,
       fingerprint: dayKey(now.getTime()),
       level: "warning",
       title: `Error spiking: ${v.issue.title.slice(0, 90)}`,
-      detail: `${plural(v.today, "event")} today, against ${Math.round(v.series.slice(-8, -1).reduce((s, n) => s + n, 0) / 7)} a day the week before.`,
-      link: link(v.issue.id),
+      detail: `${plural(v.storeSeries.at(-1) ?? 0, "event")} today, against ${Math.round(v.storeSeries.slice(-8, -1).reduce((s, n) => s + n, 0) / 7)} a day the week before.`,
+      link,
     });
   }
-  if (connection.state === "quiet") {
+
+  const silenceLevel = health.silence?.level;
+  if (health.silence && silenceLevel) {
+    const s = health.silence;
     out.push({
-      id: "errors:quiet",
-      fingerprint: connection.lastEventAt,
+      id: "errors:silent",
+      fingerprint: `${health.store.lastAt ?? "never"}|${silenceLevel}`,
+      level: silenceLevel,
+      title: "No error reports from store phones",
+      detail:
+        `${health.store.lastAt ? `Last one ${relAgo(now, health.store.lastAt)}` : "None yet"}, while ${plural(health.users.count ?? 0, "person", "people")} used ${MIN_REPORTING_VERSION} or later. ` +
+        `About ${Math.round(s.expected)} were expected in that time, so the app has probably stopped sending.`,
+      link,
+    });
+  }
+
+  if (opts.mailer === false) {
+    out.push({
+      id: "errors:no-mailer",
+      fingerprint: "unset",
       level: "warning",
-      title: "The error tracker has gone quiet",
-      detail: `No app errors received for ${Math.round(connection.hours)} hours. Usually that means the app stopped sending, not that errors stopped.`,
-      link: link(),
+      title: "Error alerts can't be emailed",
+      detail: "DREAMME_SMTP_PASS isn't set on the dashboard, so these alerts only show here.",
+      link,
+    });
+  }
+
+  const preview = live.filter((v) => v.testOnly && v.onTestPhone && within(v.issue.first_seen, DAY) && v.issue.status === "unresolved");
+  for (const v of preview.slice(0, 3)) {
+    out.push({
+      id: `errors:prerelease:${v.issue.id}`,
+      fingerprint: v.issue.first_seen,
+      level: "warning",
+      title: `New in a test build: ${v.issue.title.slice(0, 90)}`,
+      detail: `Seen on a test phone before release (${plural(v.issue.event_count, "event")}). Not on store phones yet.`,
+      link,
     });
   }
   return out;
+}
+
+/** Alerts that only show on the Overview and are never emailed. */
+export const overviewOnly = (a: Pick<UrgentAlert, "id">) => a.id.startsWith("errors:prerelease:");
+
+function relAgo(now: Date, iso: string): string {
+  const h = (now.getTime() - Date.parse(iso)) / 3_600_000;
+  if (h < 1) return `${Math.max(1, Math.round(h * 60))} min ago`;
+  if (h < 48) return `${Math.round(h)}h ago`;
+  return `${Math.round(h / 24)} days ago`;
 }

@@ -278,7 +278,7 @@ describe("views and alerts", () => {
     expect(connectionState([issue({ last_seen: "2026-11-20T00:00:00Z" })], now)).toMatchObject({ state: "quiet" });
   });
 
-  it("raises new, regressed, spiking and quiet alerts, and skips ignored issues", () => {
+  it("raises new, regressed and spiking alerts, and skips ignored issues", () => {
     const views = buildIssueViews(
       [
         issue({ id: 1, first_seen: "2026-11-22T10:00:00Z", user_count: 30 }),
@@ -289,9 +289,11 @@ describe("views and alerts", () => {
       [{ issue_id: 2, day: "2026-11-22", events: 40 }],
       now,
     );
-    const alerts = errorUrgents(views, connectionState([issue({ last_seen: "2026-11-20T00:00:00Z" })], now), now);
-    expect(alerts.map((a) => a.id)).toEqual(["errors:new:1", "errors:regressed:2", "errors:spike:2", "errors:quiet"]);
-    expect(alerts[0].level).toBe("critical");
+    const health = { selfTest: { lastAt: null, ok: false }, store: { lastAt: null, reportsYesterday: 0 }, users: { day: null, count: null }, silence: null };
+    const alerts = errorUrgents(views, health, now);
+    // Issues without store columns (read before migration 0125) count as store.
+    expect(alerts.map((a) => a.id)).toEqual(["errors:watch-not-running", "errors:new:1", "errors:regressed:2", "errors:spike:2"]);
+    expect(alerts[1].level).toBe("critical");
   });
 });
 

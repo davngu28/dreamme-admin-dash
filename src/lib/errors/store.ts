@@ -54,12 +54,17 @@ export interface IssueRow {
   event_count: number;
   user_count: number;
   sample_count: number;
+  store_events: number;
+  store_users: number;
+  store_first_seen: string | null;
+  store_last_seen: string | null;
 }
 
 export interface DailyRow {
   issue_id: number;
   day: string;
   release: string;
+  source: string;
   events: number;
 }
 
@@ -80,7 +85,7 @@ export interface EventRow {
 }
 
 const ISSUE_COLS =
-  "id,fingerprint,platform,level,type,value,title,culprit,mechanism,handled,status,status_changed_at,status_changed_by,regressed_at,first_seen,last_seen,first_release,last_release,event_count,user_count,sample_count";
+  "id,fingerprint,platform,level,type,value,title,culprit,mechanism,handled,status,status_changed_at,status_changed_by,regressed_at,first_seen,last_seen,first_release,last_release,event_count,user_count,sample_count,store_events,store_users,store_first_seen,store_last_seen";
 
 export const dayKey = (d: Date) => d.toISOString().slice(0, 10);
 export const daysAgo = (now: Date, n: number) => dayKey(new Date(now.getTime() - n * 86_400_000));
@@ -89,7 +94,7 @@ export async function listIssues(now = new Date()) {
   const [issues, daily] = await Promise.all([
     sbGet<IssueRow[]>("internal", `err_issues?select=${ISSUE_COLS}&order=last_seen.desc&limit=500`),
     // PostgREST caps rows per request (1000 on Supabase), so page with an order.
-    sbAll<DailyRow>("internal", `err_issue_daily?select=issue_id,day,release,events&day=gte.${daysAgo(now, 13)}&order=issue_id.asc,day.asc,release.asc`),
+    sbAll<DailyRow>("internal", `err_issue_daily?select=issue_id,day,release,source,events&day=gte.${daysAgo(now, 13)}&order=issue_id.asc,day.asc,release.asc,source.asc`),
   ]);
   return { issues, daily };
 }
@@ -97,7 +102,7 @@ export async function listIssues(now = new Date()) {
 export async function getIssue(id: number, now = new Date()) {
   const [issues, daily, samples] = await Promise.all([
     sbGet<IssueRow[]>("internal", `err_issues?select=${ISSUE_COLS}&id=eq.${id}`),
-    sbAll<DailyRow>("internal", `err_issue_daily?select=issue_id,day,release,events&issue_id=eq.${id}&day=gte.${daysAgo(now, 29)}&order=day.asc,release.asc`),
+    sbAll<DailyRow>("internal", `err_issue_daily?select=issue_id,day,release,source,events&issue_id=eq.${id}&day=gte.${daysAgo(now, 29)}&order=day.asc,release.asc,source.asc`),
     sbGet<Omit<EventRow, "payload" | "symbolicated">[]>(
       "internal",
       `err_events?select=event_id,issue_id,occurred_at,release,dist,environment,platform,os,device,user_id,symbolicated_at&issue_id=eq.${id}&order=occurred_at.desc&limit=50`,
