@@ -180,15 +180,20 @@ export interface Summary {
   version_key: number[] | null;
 }
 
-/** Hangs and ANRs: Sentry ends those sessions as "abnormal", not "crashed". */
-const HANG_MECHANISM = /^(apphang|anr|appexitinfo|watchdog)/i;
+/**
+ * Hangs and ANRs: Sentry ends those sessions as "abnormal", not "crashed".
+ * A watchdog termination (iOS killed the app, usually for memory) is NOT in
+ * this list: sentry-cocoa sends it through captureFatalEvent, which ends the
+ * session as crashed, so it counts against crash-free in Sentry too.
+ */
+const HANG_MECHANISM = /^(apphang|anr|appexitinfo)/i;
 
 /**
  * Did this event end the app? The rule the SDKs use to mark a session
  * crashed (@sentry/core _updateSessionFromEvent, sentry-cocoa SentryHub): any
  * exception with mechanism.handled === false, or level "fatal" when the event
  * has no exception. App hangs and ANRs are left out, as in Sentry's release
- * health. Crash-free users per version is counted from this (migration 0126).
+ * health; watchdog terminations count. Crash-free users per version is counted from this (migration 0126).
  */
 export function isCrashEvent(exceptions: Pick<ExceptionValue, "mechanism">[], level: string | null): boolean {
   if (!exceptions.length) return level === "fatal";

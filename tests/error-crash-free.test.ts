@@ -38,6 +38,11 @@ describe("isCrashEvent (the Sentry SDKs' session rule)", () => {
     expect(isCrashEvent([ex(false, "mach")], "fatal")).toBe(true);
     expect(isCrashEvent([ex(false, "signalhandler")], "fatal")).toBe(true);
   });
+
+  it("counts a watchdog termination (the first real store report, Dec 1 2026)", () => {
+    // sentry-cocoa ends that session as crashed (captureFatalEvent), unlike a hang.
+    expect(isCrashEvent([ex(false, "watchdog_termination")], "fatal")).toBe(true);
+  });
 });
 
 describe("appVersionOf", () => {
