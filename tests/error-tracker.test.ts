@@ -292,8 +292,8 @@ describe("views and alerts", () => {
     const health = { selfTest: { lastAt: null, ok: false }, store: { lastAt: null, reportsYesterday: 0 }, users: { day: null, count: null }, silence: null };
     const alerts = errorUrgents(views, health, now);
     // Issues without store columns (read before migration 0125) count as store.
-    expect(alerts.map((a) => a.id)).toEqual(["errors:new:1", "errors:regressed:2", "errors:spike:2"]);
-    expect(alerts[0].level).toBe("critical");
+    expect(alerts.map((a) => a.id)).toEqual(["errors:watch-not-running", "errors:new:1", "errors:regressed:2", "errors:spike:2"]);
+    expect(alerts[1].level).toBe("critical");
   });
 });
 

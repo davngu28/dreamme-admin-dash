@@ -143,8 +143,9 @@ export const MIN_REPORTING_VERSION = "1.6.0";
 export const EXPECTED_REPORTS_PER_USER_DAY = 0.01;
 /** The self-test runs every 15 minutes; two misses in a row is a failure. */
 export const SELF_TEST_STALE_MINUTES = 40;
-/** Silence is judged over at most this long (also when no report ever came). */
+/** Silence is judged over at most this long; 24 h when no store report ever came. */
 const SILENCE_WINDOW_HOURS = 48;
+const NEVER_SEEN_WINDOW_HOURS = 24;
 
 export interface Heartbeat {
   source: string;
@@ -201,7 +202,7 @@ export function computeHealth(inp: { heartbeats: Heartbeat[]; versionUsers: Vers
   const sinceStore = store ? (now.getTime() - Date.parse(store.last_at)) / 3_600_000 : Infinity;
   let silence: ErrorHealth["silence"] = null;
   if (count != null && sinceStore >= 1) {
-    const hours = Math.min(sinceStore, SILENCE_WINDOW_HOURS);
+    const hours = Math.min(sinceStore, store ? SILENCE_WINDOW_HOURS : NEVER_SEEN_WINDOW_HOURS);
     const expected = (count * EXPECTED_REPORTS_PER_USER_DAY * hours) / 24;
     silence = { hours, expected, level: expected >= 15 ? "critical" : expected >= 5 ? "warning" : null };
   }
@@ -229,7 +230,7 @@ export function computeHealth(inp: { heartbeats: Heartbeat[]; versionUsers: Vers
  *    (critical at 15);
  *  - a new issue seen on a test build on a real phone (ahead of release).
  */
-export function errorUrgents(views: IssueView[], health: ErrorHealth, now: Date): UrgentAlert[] {
+export function errorUrgents(views: IssueView[], health: ErrorHealth, now: Date, opts: { mailer?: boolean } = {}): UrgentAlert[] {
   const out: UrgentAlert[] = [];
   // The Overview opens tabs by id only; the Errors tab lists new, regressed
   // and spiking issues first, so the one named here is at the top.
@@ -242,7 +243,16 @@ export function errorUrgents(views: IssueView[], health: ErrorHealth, now: Date)
   const storeFirst = (v: IssueView) => (legacy(v) ? v.issue.first_seen : v.issue.store_first_seen ?? null);
   const within = (iso: string | null | undefined, ms: number) => !!iso && now.getTime() - Date.parse(iso) <= ms;
 
-  if (health.selfTest.lastAt && !health.selfTest.ok) {
+  if (!health.selfTest.lastAt) {
+    out.push({
+      id: "errors:watch-not-running",
+      fingerprint: "never",
+      level: "warning",
+      title: "The error watch hasn't run yet",
+      detail: "It should run every 15 minutes (pg_cron 'err-watch'). Until it does, nothing checks the tracker or emails error alerts.",
+      link,
+    });
+  } else if (!health.selfTest.ok) {
     out.push({
       id: "errors:self-test",
       fingerprint: health.selfTest.lastAt,
@@ -305,6 +315,17 @@ export function errorUrgents(views: IssueView[], health: ErrorHealth, now: Date)
       detail:
         `${health.store.lastAt ? `Last one ${relAgo(now, health.store.lastAt)}` : "None yet"}, while ${plural(health.users.count ?? 0, "person", "people")} used ${MIN_REPORTING_VERSION} or later. ` +
         `About ${Math.round(s.expected)} were expected in that time, so the app has probably stopped sending.`,
+      link,
+    });
+  }
+
+  if (opts.mailer === false) {
+    out.push({
+      id: "errors:no-mailer",
+      fingerprint: "unset",
+      level: "warning",
+      title: "Error alerts can't be emailed",
+      detail: "DREAMME_SMTP_PASS isn't set on the dashboard, so these alerts only show here.",
       link,
     });
   }

@@ -1588,10 +1588,11 @@ export async function buildOverview(): Promise<OverviewPayload> {
       section("mrr", errors, fetchMrrHistory),
       section("experiments", errors, fetchExperimentsSection),
       // Errors tab: alerts for "Needs attention" and two Pipeline health rows.
-      // Before migration 0123/0125 the tables are missing; say nothing then.
+      // Before migrations 0123/0125 the tables are missing; say nothing then.
+      // Any other failure becomes a "Couldn't load errors" item, never an all-clear.
       loadErrorWatch().catch((e: unknown) => {
         const msg = e instanceof Error ? e.message : String(e);
-        if (!/does not exist|column .* does not exist|PGRST/.test(msg)) errors.push(`errors: ${msg}`);
+        if (!/does not exist/.test(msg)) errors.push(`errors: ${msg}`);
         return null;
       }),
     ]);

@@ -46,7 +46,7 @@ export async function loadErrorWatch(now = new Date()): Promise<ErrorWatch> {
   ]);
   const views = buildIssueViews(issues, daily, now);
   const health = computeHealth({ heartbeats, versionUsers, daily }, now);
-  return { views, health, alerts: errorUrgents(views, health, now) };
+  return { views, health, alerts: errorUrgents(views, health, now, { mailer: mailerConfigured() }) };
 }
 
 // ---------------------------------------------------------------------------

@@ -76,8 +76,9 @@ describe("computeHealth", () => {
     // 500 people a day * 0.01 * 24h = 5 expected.
     const warn = computeHealth({ heartbeats: [hb("store", 24)], versionUsers: [users("2026-11-30", "1.6.0", 500)], daily: [] }, now);
     expect(warn.silence?.level).toBe("warning");
-    const crit = computeHealth({ heartbeats: [], versionUsers: [users("2026-11-30", "1.6.0", 800)], daily: [] }, now);
-    expect(crit.silence?.hours).toBe(48);
+    // Never had a store report: judged over 24 h. 1,600 * 0.01 = 16 expected.
+    const crit = computeHealth({ heartbeats: [], versionUsers: [users("2026-11-30", "1.6.0", 1600)], daily: [] }, now);
+    expect(crit.silence?.hours).toBe(24);
     expect(crit.silence?.level).toBe("critical");
     const fine = computeHealth({ heartbeats: [hb("store", 0.5)], versionUsers: [users("2026-11-30", "1.6.0", 5000)], daily: [] }, now);
     expect(fine.silence).toBeNull();
@@ -149,6 +150,12 @@ describe("errorUrgents with sources", () => {
       ["errors:silent", "warning"],
     ]);
     expect(alerts[1].detail).toContain("900 people");
+  });
+
+  it("warns when the watch has never run, and when alerts can't be emailed", () => {
+    const never: ErrorHealth = { ...quietHealth, selfTest: { lastAt: null, ok: false } };
+    expect(errorUrgents([], never, now).map((a) => a.id)).toEqual(["errors:watch-not-running"]);
+    expect(errorUrgents([], quietHealth, now, { mailer: false }).map((a) => a.id)).toEqual(["errors:no-mailer"]);
   });
 
   it("only reports a comeback once store phones see it again", () => {
