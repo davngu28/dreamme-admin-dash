@@ -4,10 +4,12 @@
  */
 import { gunzipSync } from "node:zlib";
 import { TraceMap } from "@jridgewell/trace-mapping";
-import { sbAll, sbGet } from "@/lib/revenue-plan/db";
+import { MissingTableError, sbAll, sbGet } from "@/lib/revenue-plan/db";
+import { easternDateOffset } from "@/lib/socialViews";
 import type { MapKey } from "./symbolicate";
 import { symbolicateExceptions } from "./symbolicate";
 import type { ExceptionValue, Summary } from "./event";
+import { CRASH_FREE_DAYS, crashFreeByVersion, type CrashDaily, type VersionHealth, type VersionUsers } from "./view";
 
 const URL_ = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
 const KEY = (process.env.DM_INTERNAL_SUPABASE_SERVICE_ROLE_KEY ?? process.env.SUPABASE_SERVICE_ROLE_KEY) ?? "";
@@ -97,6 +99,25 @@ export async function listIssues(now = new Date()) {
     sbAll<DailyRow>("internal", `err_issue_daily?select=issue_id,day,release,source,events&day=gte.${daysAgo(now, 13)}&order=issue_id.asc,day.asc,release.asc,source.asc`),
   ]);
   return { issues, daily };
+}
+
+/** Mixpanel users per version for the crash-free window (also feeds the silence check). */
+export const listVersionUsers = (now = new Date()) =>
+  sbGet<VersionUsers[]>("internal", `err_version_users?select=day,version,users&day=gte.${easternDateOffset(CRASH_FREE_DAYS - 1, now)}&order=day.desc`);
+
+/** Crash-free users per version. Empty until migration 0126 is applied. */
+export async function listCrashFree(now = new Date(), versionUsers?: VersionUsers[]): Promise<VersionHealth[]> {
+  const from = easternDateOffset(CRASH_FREE_DAYS - 1, now);
+  try {
+    const [users, crashed] = await Promise.all([
+      versionUsers ?? listVersionUsers(now),
+      sbGet<CrashDaily[]>("internal", `err_crash_daily?select=day,version,users&day=gte.${from}`),
+    ]);
+    return crashFreeByVersion(users, crashed, now);
+  } catch (e) {
+    if (e instanceof MissingTableError) return [];
+    throw e;
+  }
 }
 
 export async function getIssue(id: number, now = new Date()) {

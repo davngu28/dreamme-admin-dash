@@ -69,3 +69,18 @@ Simulator and dev-build events used to make the tab say "Receiving", which hid a
 - **Overview:** the alerts join "Needs attention"; Pipeline health gets "Error tracker self-test" and "App error reports" rows (with yesterday's store reports and users on 1.6.0+). Those rows never raise the generic "isn't running" alert.
 - **Errors tab:** issues never seen on a store phone are labelled "Test builds only". The tab's own "Receiving" line still counts every source.
 - **Schedule:** pg_cron `err-watch` (`*/15 * * * *`) calls `err_watch_tick()`, which reuses the `capi_trial_engaged_url` / `_secret` Vault secrets with the route name swapped. `GET /api/cron/error-watch?dry=1` (cron secret) runs everything but the email.
+
+## Sentry-style additions (migrations 0126+, Dec 2026)
+
+### Crash-free users per version (0126)
+
+Sentry's "release health" needs sessions, and the app keeps them off on purpose (`enableAutoSessionTracking: false`). So it is counted from what we have:
+
+- **Crashed** = distinct store-phone users with a crash event that day on that version. `err_ingest` writes one row per person per day per version into `err_crash_users`; the dashboard reads the view `err_crash_daily`.
+- **Everyone** = Mixpanel `app_session_started` users that day on that version (`err_version_users`, refreshed every 3 h by the error watch).
+- **Crash-free** = 1 - crashed / everyone. Both sides use the Eastern day (Mixpanel's), and a multi-day figure is per user-day, not distinct people over the period (Mixpanel gives daily uniques only).
+- **What counts as a crash** (`isCrashEvent` in `event.ts`) is the rule the Sentry SDKs use to mark a session crashed (`_updateSessionFromEvent` in @sentry/core, `SentryHub` in sentry-cocoa): any exception with `mechanism.handled === false`, or level `fatal` when the event has no exception. App hangs and ANRs are left out, because Sentry ends those sessions as "abnormal", not "crashed". React Native's unhandled promise rejections arrive `handled: true` and are not crashes.
+- **Only 1.6.0+ is listed.** Older versions report to sentry.io, so here they would read 100%. They are never used as the baseline for a comparison.
+- **Errors tab:** "Crash-free users by version" (7 days, newest version first, share of users, crashed people per day on one scale). A version with under 200 user-days is shown with "too few people to judge".
+- **Alerts** (`crashFreeUrgents`, through the same email + Overview path), judged on yesterday plus today so far, only with 200+ user-days and 5+ people crashed: under 99% crash-free is a warning (Play's bad-behaviour line is 1.09% of daily users), under 97% with 10+ crashed is critical, and the newest version crashing at least twice as often as the one before it (and half a point worse) is a warning.
+- Not split by iOS / Android: Mixpanel users per version are not fetched per platform yet. `err_crash_users.platform` is stored for when they are.

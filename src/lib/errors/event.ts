@@ -172,6 +172,32 @@ export interface Summary {
   device: string | null;
   user_id: string | null;
   user_key: string | null;
+  /** Ended the app, by the Sentry SDKs' own session rule (see isCrashEvent). */
+  crash: boolean;
+  /** The app version as Mixpanel reports it ("1.6.0"), from the release string. */
+  version: string | null;
+}
+
+/** Hangs and ANRs: Sentry ends those sessions as "abnormal", not "crashed". */
+const HANG_MECHANISM = /^(apphang|anr|appexitinfo|watchdog)/i;
+
+/**
+ * Did this event end the app? The rule the SDKs use to mark a session
+ * crashed (@sentry/core _updateSessionFromEvent, sentry-cocoa SentryHub): any
+ * exception with mechanism.handled === false, or level "fatal" when the event
+ * has no exception. App hangs and ANRs are left out, as in Sentry's release
+ * health. Crash-free users per version is counted from this (migration 0126).
+ */
+export function isCrashEvent(exceptions: Pick<ExceptionValue, "mechanism">[], level: string | null): boolean {
+  if (!exceptions.length) return level === "fatal";
+  return exceptions.some((ex) => ex.mechanism?.handled === false && !HANG_MECHANISM.test(ex.mechanism.type ?? ""));
+}
+
+/** "com.dreamme.app@1.6.0+1.0.94" -> "1.6.0". Null when the release has no numeric version. */
+export function appVersionOf(release: string | null): string | null {
+  if (!release) return null;
+  const v = (release.includes("@") ? release.slice(release.lastIndexOf("@") + 1) : release).split("+")[0].trim();
+  return /^\d+(\.\d+){0,3}$/.test(v) ? v : null;
 }
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -241,6 +267,8 @@ export function summarize(event: Json, now = new Date()): Summary {
     device: str(device?.model) ?? str(device?.family) ?? null,
     user_id: userId && /^[0-9a-f-]{36}$/i.test(userId) ? userId : null,
     user_key: userKey,
+    crash: isCrashEvent(exceptions, str(event.level)),
+    version: appVersionOf(str(event.release)),
   };
 }
 

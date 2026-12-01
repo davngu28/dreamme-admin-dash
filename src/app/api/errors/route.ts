@@ -1,12 +1,12 @@
 /**
  * Errors tab: GET the issue list (admin). Issues, 14-day series, headline
- * numbers and whether the tracker is receiving. src/lib/errors/.
+ * numbers, crash-free users per version and whether the tracker is receiving. src/lib/errors/.
  */
 import { NextResponse } from "next/server";
 import { checkAdminAuth } from "@/lib/auth-ingest";
 import { MissingTableError, internalConfigured } from "@/lib/revenue-plan/db";
 import { errorsConfig } from "@/lib/errors/ingest";
-import { listIssues } from "@/lib/errors/store";
+import { listCrashFree, listIssues } from "@/lib/errors/store";
 import { buildIssueViews, connectionState } from "@/lib/errors/view";
 
 export const runtime = "nodejs";
@@ -17,7 +17,7 @@ export async function GET(req: Request) {
   if (!internalConfigured()) return NextResponse.json({ ok: false, error: "Supabase service role not configured" }, { status: 500 });
   const now = new Date();
   try {
-    const { issues, daily } = await listIssues(now);
+    const [{ issues, daily }, crashFree] = await Promise.all([listIssues(now), listCrashFree(now)]);
     const views = buildIssueViews(issues, daily, now);
     const cfg = errorsConfig();
     return NextResponse.json({
@@ -27,6 +27,7 @@ export async function GET(req: Request) {
       projectId: cfg.projectId,
       connection: connectionState(issues, now),
       views,
+      crashFree,
     });
   } catch (e) {
     if (e instanceof MissingTableError) {

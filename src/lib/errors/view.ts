@@ -3,6 +3,7 @@
  * tests/error-tracker.test.ts. Days are UTC (err_issue_daily is UTC).
  */
 import type { UrgentAlert } from "@/lib/overview-alerts";
+import { easternWindow } from "@/lib/socialViews";
 
 export interface IssueLike {
   id: number;
@@ -218,6 +219,161 @@ export function computeHealth(inp: { heartbeats: Heartbeat[]; versionUsers: Vers
   };
 }
 
+// ---------------------------------------------------------------------------
+// Crash-free users per app version (migration 0126). Sentry's release health
+// needs sessions, which the app keeps off, so: people who crashed on a version
+// that day (err_crash_daily) over people who used it (err_version_users).
+
+/** People who crashed, per Eastern day per app version. */
+export interface CrashDaily {
+  day: string;
+  version: string;
+  users: number;
+}
+
+/** Days shown (Eastern, ending today). Multi-day rates are per user-day. */
+export const CRASH_FREE_DAYS = 7;
+/** Days an alert judges: yesterday and today so far. */
+const CRASH_JUDGED_DAYS = 2;
+/** Fewer user-days than this and a rate is shown but never alerted on. */
+export const CRASH_MIN_USER_DAYS = 200;
+/** A healthy version keeps 99% of its daily users crash-free (Play's bad-behaviour line is 1.09%). */
+export const CRASH_FREE_WARN = 0.99;
+export const CRASH_FREE_CRITICAL = 0.97;
+
+export interface VersionHealth {
+  version: string;
+  /** False for versions that still report to sentry.io: nothing to judge here. */
+  reporting: boolean;
+  /** Oldest first, CRASH_FREE_DAYS Eastern days ending today (today is partial). */
+  days: { day: string; users: number; crashed: number }[];
+  /** User-days and crashed user-days over those days. */
+  users: number;
+  crashed: number;
+  /** 0..1, null with no users. */
+  crashFree: number | null;
+  /** People on the newest full-looking day (the bigger of the last two). */
+  latestUsers: number;
+  /** Share of everyone on that day; null when nobody was counted. */
+  share: number | null;
+  /** Enough user-days to trust the rate. */
+  enough: boolean;
+}
+
+const versionParts = (v: string) => v.split(".").map((x) => parseInt(x, 10) || 0);
+
+/** Sort helper: newest version first. */
+export function compareVersionsDesc(a: string, b: string): number {
+  const x = versionParts(a);
+  const y = versionParts(b);
+  for (let k = 0; k < Math.max(x.length, y.length); k++) {
+    if ((x[k] ?? 0) !== (y[k] ?? 0)) return (y[k] ?? 0) - (x[k] ?? 0);
+  }
+  return 0;
+}
+
+const freeRate = (crashed: number, users: number) => (users > 0 ? Math.max(0, 1 - crashed / users) : null);
+
+/** One row per version that had users in the window, newest version first. */
+export function crashFreeByVersion(versionUsers: VersionUsers[], crashDaily: CrashDaily[], now: Date): VersionHealth[] {
+  const days = easternWindow(CRASH_FREE_DAYS, now);
+  const index = new Map(days.map((d, k) => [d, k]));
+  const byVersion = new Map<string, { users: number[]; crashed: number[] }>();
+  const slot = (v: string) => {
+    let s = byVersion.get(v);
+    if (!s) byVersion.set(v, (s = { users: new Array<number>(days.length).fill(0), crashed: new Array<number>(days.length).fill(0) }));
+    return s;
+  };
+  for (const r of versionUsers) {
+    const k = index.get(r.day);
+    if (k != null) slot(r.version).users[k] += r.users;
+  }
+  for (const r of crashDaily) {
+    const k = index.get(r.day);
+    if (k != null) slot(r.version).crashed[k] += r.users;
+  }
+  const lastTwo = (a: number[]) => Math.max(a.at(-1) ?? 0, a.at(-2) ?? 0);
+  const everyone = lastTwo(days.map((_, k) => [...byVersion.values()].reduce((s, v) => s + v.users[k], 0)));
+  const out: VersionHealth[] = [];
+  for (const [version, s] of byVersion) {
+    const users = s.users.reduce((a, b) => a + b, 0);
+    const crashed = s.crashed.reduce((a, b) => a + b, 0);
+    if (users === 0 && crashed === 0) continue;
+    const latestUsers = lastTwo(s.users);
+    out.push({
+      version,
+      reporting: versionAtLeast(version, MIN_REPORTING_VERSION),
+      days: days.map((day, k) => ({ day, users: s.users[k], crashed: s.crashed[k] })),
+      users,
+      crashed,
+      crashFree: freeRate(crashed, users),
+      latestUsers,
+      share: everyone > 0 ? latestUsers / everyone : null,
+      enough: users >= CRASH_MIN_USER_DAYS,
+    });
+  }
+  return out.sort((a, b) => compareVersionsDesc(a.version, b.version));
+}
+
+/** "99.4%", rounded down so 99.96% never reads as 100%. */
+export function pct(v: number): string {
+  const p = Math.floor(v * 1000 + 1e-6) / 10;
+  return `${p === 100 || p === 0 ? p.toFixed(0) : p.toFixed(1)}%`;
+}
+
+/**
+ * Crash-free alerts, judged on yesterday plus today so far:
+ *  - a reporting version with 200+ user-days and 5+ people crashed is under
+ *    99% crash-free (critical under 97% with 10+ crashed);
+ *  - or the newest such version crashes at least twice as often as the
+ *    version before it (and at least half a point worse).
+ * Versions below MIN_REPORTING_VERSION report to sentry.io, so they are never
+ * a baseline: they would read 100% here.
+ */
+export function crashFreeUrgents(health: VersionHealth[]): UrgentAlert[] {
+  const link = { tab: "errors", label: "Errors" };
+  const judged = health
+    .filter((v) => v.reporting)
+    .map((v) => {
+      const d = v.days.slice(-CRASH_JUDGED_DAYS);
+      const users = d.reduce((s, x) => s + x.users, 0);
+      const crashed = d.reduce((s, x) => s + x.crashed, 0);
+      return { version: v.version, users, crashed, free: freeRate(crashed, users) ?? 1 };
+    })
+    .filter((v) => v.users >= CRASH_MIN_USER_DAYS);
+  const out: UrgentAlert[] = [];
+  const said = new Set<string>();
+  for (const v of judged) {
+    if (v.crashed < 5 || v.free >= CRASH_FREE_WARN) continue;
+    const critical = v.free < CRASH_FREE_CRITICAL && v.crashed >= 10;
+    said.add(v.version);
+    out.push({
+      id: `errors:crash-free:${v.version}`,
+      fingerprint: critical ? "critical" : "warning",
+      level: critical ? "critical" : "warning",
+      title: `Version ${v.version} is crashing: ${pct(v.free)} crash-free`,
+      detail: `${plural(v.crashed, "person", "people")} of ${v.users.toLocaleString("en-US")} on ${v.version} crashed since yesterday. A healthy version stays above ${pct(CRASH_FREE_WARN)}.`,
+      link,
+    });
+  }
+  const [newest, previous] = judged;
+  if (newest && previous && !said.has(newest.version) && newest.crashed >= 5) {
+    const worse = 1 - newest.free;
+    const base = 1 - previous.free;
+    if (worse >= 2 * base && worse - base >= 0.005) {
+      out.push({
+        id: `errors:crash-free:${newest.version}`,
+        fingerprint: `worse-than:${previous.version}`,
+        level: "warning",
+        title: `Version ${newest.version} crashes more than ${previous.version}`,
+        detail: `${pct(newest.free)} crash-free against ${pct(previous.free)} on ${previous.version}, since yesterday (${plural(newest.crashed, "person", "people")} of ${newest.users.toLocaleString("en-US")} crashed).`,
+        link,
+      });
+    }
+  }
+  return out.slice(0, 2);
+}
+
 /**
  * Alerts for the Overview "Needs attention" panel and the alert emails. Store
  * phones only, except the test-build line (Overview only, never emailed):
@@ -228,9 +384,15 @@ export function computeHealth(inp: { heartbeats: Heartbeat[]; versionUsers: Vers
  *  - an issue spiking on store phones today;
  *  - silence: store phones should have sent 5+ reports by now and sent none
  *    (critical at 15);
- *  - a new issue seen on a test build on a real phone (ahead of release).
+ *  - a new issue seen on a test build on a real phone (ahead of release);
+ *  - a version crashing more than it should (crashFreeUrgents).
  */
-export function errorUrgents(views: IssueView[], health: ErrorHealth, now: Date, opts: { mailer?: boolean } = {}): UrgentAlert[] {
+export function errorUrgents(
+  views: IssueView[],
+  health: ErrorHealth,
+  now: Date,
+  opts: { mailer?: boolean; crashFree?: VersionHealth[] } = {},
+): UrgentAlert[] {
   const out: UrgentAlert[] = [];
   // The Overview opens tabs by id only; the Errors tab lists new, regressed
   // and spiking issues first, so the one named here is at the top.
@@ -303,6 +465,8 @@ export function errorUrgents(views: IssueView[], health: ErrorHealth, now: Date,
       link,
     });
   }
+
+  if (opts.crashFree) out.push(...crashFreeUrgents(opts.crashFree));
 
   const silenceLevel = health.silence?.level;
   if (health.silence && silenceLevel) {

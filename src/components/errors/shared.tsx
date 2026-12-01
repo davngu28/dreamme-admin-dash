@@ -32,8 +32,9 @@ export const PLATFORM_LABEL: Record<string, string> = {
 };
 
 /** Daily events as bars. Real counts, so the tallest bar is the busiest day. */
-export function Bars({ values, height = 22, width = 84, highlightLast, fluid }: { values: number[]; height?: number; width?: number; highlightLast?: boolean; fluid?: boolean }) {
-  const max = Math.max(1, ...values);
+export function Bars({ values, height = 22, width = 84, highlightLast, fluid, label = "Daily events", max: sharedMax }: { values: number[]; height?: number; width?: number; highlightLast?: boolean; fluid?: boolean; label?: string; max?: number }) {
+  // sharedMax puts several rows on one scale, so their bars can be compared.
+  const max = Math.max(1, sharedMax ?? 0, ...values);
   const gap = 1.5;
   const w = (width - gap * (values.length - 1)) / values.length;
   return (
@@ -43,7 +44,7 @@ export function Bars({ values, height = 22, width = 84, highlightLast, fluid }: 
       viewBox={`0 0 ${width} ${height}`}
       preserveAspectRatio={fluid ? "none" : undefined}
       role="img"
-      aria-label={`Daily events: ${values.join(", ")}`}
+      aria-label={`${label}: ${values.join(", ")}`}
       style={{ display: "block" }}
     >
       {values.map((v, i) => {
