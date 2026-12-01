@@ -39,6 +39,7 @@ function flags(v: IssueView<IssueRow>) {
       {v.spiking && <Flag kind="danger">Spiking</Flag>}
       {v.regressed && <Flag kind="warning">Came back</Flag>}
       {v.isNew && <Flag kind="info">New</Flag>}
+      {v.testOnly && <Flag kind="neutral">Test builds only</Flag>}
       {v.issue.status === "resolved" && <Flag kind="neutral">Resolved</Flag>}
       {v.issue.status === "ignored" && <Flag kind="neutral">Ignored</Flag>}
     </>

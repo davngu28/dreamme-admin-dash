@@ -56,3 +56,16 @@ that has gone quiet, show up in the Overview's "Needs attention".
 - **Native iOS crashes are not symbolicated** (no dSYM handling). Function names on native frames are whatever the device resolves itself; Sentry's copies were symbolicated server-side, so a device may send fewer names, and grouping then falls back to the image name. Use Xcode Organizer for the readable native stack.
 - **Resolve bounces on any new event.** Old app versions keep sending, and an OTA fix keeps the same release string, so resolving a bug that still fires on old versions brings it straight back ("came back" alert).
 - **Old app versions keep reporting to sentry.io.** Only versions with the new DSN appear here.
+
+## Error watch: is reporting working? (migration 0125, Dec 2026)
+
+Simulator and dev-build events used to make the tab say "Receiving", which hid a real silence from store phones, and every alert lived on the Overview only. Now:
+
+- **Every event has a source**, worked out in SQL (`err_source_of`) from the scrubbed payload: `store` (release build on a real phone), `prerelease` (debug / TestFlight / ad hoc / enterprise build, or `environment: development`), `simulator` (`contexts.device.simulator` or `build_type: simulator`), `canary` (the self-test, `environment: dad-canary`). `err_issue_daily` has a `source` column; `err_issues` has `store_events`, `store_users`, `store_first_seen`, `store_last_seen`; `err_heartbeat` keeps the newest event per source.
+- **Self-test:** every 15 minutes `/api/cron/error-watch` posts one event to `/api/<project>/envelope/` with the app's public key (the same URL and key the app uses) and checks `err_heartbeat` recorded it. The canary stops in `err_ingest` and never becomes an issue. Failing for 40+ minutes is a critical alert. It can't catch the whole DAD being down (the watch runs inside it).
+- **Silence:** Mixpanel `app_session_started` users per `app_version` (every 3 h into `err_version_users`) tell how many people run a reporting build (1.6.0+). Expected reports = users x 0.01 a day (Sentry's Oct-Nov rate, rounded down) over the time since the last store report (max 48 h). 5+ expected and none came = warning, 15+ = critical.
+- **Alerts** (`errorUrgents` in `src/lib/errors/view.ts`) count store phones only: new issue (3+ store users or 10+ events in 24 h), came back, spiking, silence, self-test. A new issue seen on a test build on a real phone shows on the Overview as "New in a test build" and is never emailed.
+- **Email:** each new alert (id + fingerprint, `err_alerts_sent`) is emailed once to dan@ via `sendOperationalAlert` ("[dash] Errors: ..."). A failed send isn't recorded, so the next run retries.
+- **Overview:** the alerts join "Needs attention"; Pipeline health gets "Error tracker self-test" and "App error reports" rows (with yesterday's store reports and users on 1.6.0+). Those rows never raise the generic "isn't running" alert.
+- **Errors tab:** issues never seen on a store phone are labelled "Test builds only". The tab's own "Receiving" line still counts every source.
+- **Schedule:** pg_cron `err-watch` (`*/15 * * * *`) calls `err_watch_tick()`, which reuses the `capi_trial_engaged_url` / `_secret` Vault secrets with the route name swapped. `GET /api/cron/error-watch?dry=1` (cron secret) runs everything but the email.
