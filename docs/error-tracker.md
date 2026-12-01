@@ -49,9 +49,16 @@ that has gone quiet, show up in the Overview's "Needs attention".
   - The map is found by the event's `debug_meta` sourcemap debug id. Sentry's Metro plugin writes `debugId` into the map, and `copy-debugid.js` copies it into the Hermes map on native builds. Without one, release + dist + bundle name is used.
   - Maps are uploaded gzipped through a signed storage URL, because Vercel caps request bodies at 4.5 MB.
 
+## Proven on real devices (2026-12-01)
+
+- **Real builds send to it.** Before release it was tested with the real `@sentry/core` 10.30 client, `sentry-cli send-event` and hand-built sentry-cocoa envelopes. Since app 1.6.0 (DSN pointed here) shipped, it has had reports from the iOS simulator, iOS and Android test builds (JavaScript, `cocoa` and `native` events) and a store phone, each tagged with the right source.
+- **First store-phone report:** a `WatchdogTermination` (iOS killed the app, probably for memory) on an `iPhone10,3` (iPhone X), iOS 16.7, `com.dreamme.app@1.6.0+1.0.94`, at 20:44 UTC. It arrived as a `cocoa` event, was grouped, counted as a crash, and shows its breadcrumbs (the paywall had just loaded its `.heic` images).
+- **First server issue:** a Supabase statement timeout (`57014`) from a DAD route, emailed as a new server error at 22:15 UTC.
+- **Reach is still small.** Only 1.6.0+ reports here. On 2026-12-01 Mixpanel had 53 people on 1.6.0 against about 2,400 on 1.5.9, so the tab sees roughly 2% of users until 1.6.0 spreads.
+
 ## Not proven yet
 
-- **No device has sent to it.** Tested with the real `@sentry/core` 10.30 client, `sentry-cli send-event`, and hand-built envelopes shaped like sentry-cocoa's (gzip, `X-Sentry-Auth`, length-prefixed items, an attachment, a session item). A real iOS and Android build should be pointed at a preview deployment before the DSN ships.
+- **Android store builds:** an Android test build has sent here (a native `SIGABRT`), but no Android store phone has yet.
 - **Hermes column semantics:** frames are resolved as line, column-1 into the uploaded map, the same as Sentry's generic JS path. Checked against a synthetic map only. Confirm on the first real event with an uploaded map.
 - **Native iOS crashes are not symbolicated** (no dSYM handling). Function names on native frames are whatever the device resolves itself; Sentry's copies were symbolicated server-side, so a device may send fewer names, and grouping then falls back to the image name. Use Xcode Organizer for the readable native stack.
 - **Plain Resolve bounces on any new event.** Old app versions keep sending, so resolving a bug that still fires on old versions brings it straight back ("came back" alert). Use "Resolve in next version" for that (migration 0127, below). An OTA fix keeps the same release string, so it can only be handled with the plain Resolve.
@@ -164,7 +171,7 @@ The error watch runs inside the DAD, so it can't see the DAD being down, and not
 - **Source maps:** the DAD side works; the app's EAS build and `eas update` don't upload yet (handoff to David, 2026-12-01).
 - **Supabase edge functions** don't report into the tracker.
 - **Crash-free by platform** (iOS / Android) needs Mixpanel users per version per platform.
-- **Real-data check:** everything above was tested with unit tests, with each migration run on live inside a rolled-back transaction, and with the UI driven in a browser on fixture data. The first week of real 1.6.0+ traffic should be read against it: crash-free numbers, the first server issue, and the first Monday digest.
+- **Real-data check:** everything above was tested with unit tests, with each migration run on live inside a rolled-back transaction, and with the UI driven in a browser on fixture data. The first week of real 1.6.0+ traffic should be read against it: crash-free numbers and the first Monday digest. The first server issue arrived and was emailed on 2026-12-01, and the screens were checked on live the same day.
 
 ### Stale user counts (0132)
 
