@@ -79,12 +79,16 @@ export interface PaidDay extends PaidCounts {
   singular?: SingularRead | null;
   /** RevenueCat trial starts, every source. */
   trials: number | null;
+  /** RevenueCat first purchases with no free trial (the no-trial monthly test); null = read failed. */
+  directStarts?: number | null;
   /** Gross revenue, net of refunds, before store fees. */
   revenue: number | null;
   /** spend / RevenueCat trials (all sources, so it flatters paid). */
   costPerTrial: number | null;
   /** spend / Meta-reported trials, what Ads Manager calls cost per trial. */
   metaCostPerTrial: number | null;
+  /** spend / (trials + direct buys): every new paying relationship, trial or not. */
+  costPerStart?: number | null;
   cpi: number | null;
 }
 
@@ -151,6 +155,8 @@ export function buildPaidDaily(input: {
   /** Dates the meta rows actually cover; days outside it read "—". */
   metaDates: Set<string> | null;
   trialsByDay: Map<string, number> | null;
+  /** Direct (no-trial) first purchases per Eastern day; null = read failed, undefined = not read. */
+  directByDay?: Map<string, number> | null;
   revenueByDay: Map<string, number> | null;
   metaSource: PaidDaily["metaSource"];
   metaError: string | null;
@@ -207,10 +213,13 @@ export function buildPaidDaily(input: {
   const makeDay = (label: string, ds: string[]): PaidDay => {
     const c = metaFor(ds);
     const trials = sumMap(input.trialsByDay, ds);
+    const directStarts = input.directByDay === undefined ? undefined : sumMap(input.directByDay, ds);
+    const starts = trials != null && directStarts != null ? trials + directStarts : null;
     return {
       date: label,
       ...c,
       trials,
+      ...(directStarts === undefined ? {} : { directStarts, costPerStart: ratio(c.spend, starts) }),
       revenue: sumMap(input.revenueByDay, ds),
       costPerTrial: ratio(c.spend, trials),
       metaCostPerTrial: ratio(c.spend, c.metaTrials),
@@ -352,6 +361,8 @@ async function fetchMetaLive(since: string, until: string): Promise<MetaDayRow[]
 export interface PaidDailyDeps {
   /** rc_trial_starts_daily rows the Overview already fetched; null = failed. */
   trialStarts: { date: string; trial_starts: number }[] | null;
+  /** rc_direct_starts_daily reader. Optional: without it the direct-buy rows are left out. */
+  directStarts?: (since: string) => Promise<{ date: string; direct_starts: number }[]>;
   /** ad_insights_daily reader for the fallback path. */
   syncedInsights: (since: string) => Promise<
     { date: string; campaign_id: string | null; campaign_name: string | null; spend: number | null; installs: number | null; trial_starts: number | null }[]
@@ -414,6 +425,16 @@ export async function fetchPaidDaily(deps: PaidDailyDeps, now = new Date()): Pro
     ? new Map(deps.trialStarts.map((r) => [r.date, Number(r.trial_starts) || 0]))
     : null;
 
+  // Direct buys: a failure blanks only those cells.
+  let directByDay: Map<string, number> | null | undefined;
+  if (deps.directStarts) {
+    try {
+      directByDay = new Map((await deps.directStarts(since)).map((r) => [r.date, Number(r.direct_starts) || 0]));
+    } catch {
+      directByDay = null;
+    }
+  }
+
   // A Singular failure blanks its own cells, never the panel.
   let singular: SingularDayRow[] | null = null;
   let singularError: string | null = null;
@@ -435,6 +456,7 @@ export async function fetchPaidDaily(deps: PaidDailyDeps, now = new Date()): Pro
     meta,
     metaDates,
     trialsByDay,
+    directByDay,
     revenueByDay,
     metaSource,
     metaError,

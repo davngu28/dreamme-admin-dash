@@ -93,6 +93,12 @@ export interface ValuePerTrialResponse {
   /** Trials whose app_user_id has no consumer user row (anonymous ids, deleted accounts). */
   unmatchedTrials: number;
   totalTrials: number;
+  /**
+   * First purchases with no free trial in the same window (the no-trial
+   * monthly test). Not in the cohorts: "per trial" stays per trial, and the
+   * switchback compares it with a cost per trial. null = the read failed.
+   */
+  directStarts: number | null;
 }
 
 let memo: { key: string; at: number; value: Promise<ValuePerTrialResponse> } | null = null;
@@ -112,7 +118,15 @@ export function loadValuePerTrial(weeks = DEFAULT_WEEKS, now = new Date()): Prom
 async function compute(weeks: number, today: string): Promise<ValuePerTrialResponse> {
   const from = weekStart(addDays(today, -7 * (weeks - 1)));
   const since = utcSinceForEasternDay(from);
-  const [allTrials, charges, status] = await Promise.all([fetchTrialStarts(since), fetchCharges(since), sourceStatus()]);
+  const [allTrials, charges, status, direct] = await Promise.all([
+    fetchTrialStarts(since),
+    fetchCharges(since),
+    sourceStatus(),
+    sbAll<{ event_at: string }>(
+      "internal",
+      `rc_events?select=event_at&type=eq.INITIAL_PURCHASE&period_type=eq.NORMAL&environment=eq.PRODUCTION&event_at=gte.${since}&order=event_at.asc,id.asc`,
+    ).catch(() => null),
+  ]);
   const trials = allTrials.filter((t) => easternDate(t.at) >= from);
   const sources = await loadSources(
     trials.map((t) => t.userId ?? ""),
@@ -131,6 +145,7 @@ async function compute(weeks: number, today: string): Promise<ValuePerTrialRespo
     sources: status,
     unmatchedTrials: cohorts.filter((c) => c.group === "unmatched").reduce((s, c) => s + c.trials, 0),
     totalTrials: trials.length,
+    directStarts: direct ? direct.filter((r) => easternDate(r.event_at) >= from).length : null,
   };
 }
 

@@ -54,9 +54,11 @@ interface MetricRow {
 const ROWS: MetricRow[] = [
   { label: "Ad spend", hint: "Meta", get: (d) => d.spend, fmt: money0, strong: true },
   { label: "Trials", hint: "RevenueCat, all sources", get: (d) => d.trials, fmt: fmtNum, strong: true, better: "up" },
+  { label: "Direct buys", hint: "RevenueCat, no free trial", get: (d) => d.directStarts ?? null, fmt: fmtNum, better: "up" },
   { label: "Trials", hint: "Meta-reported", get: (d) => d.metaTrials, fmt: fmtNum, better: "up" },
   { label: "Trials", hint: "Singular", get: (d) => d.singular?.trials ?? null, fmt: fmtNum, singular: true },
   { label: "Cost per trial", hint: "spend ÷ all trials", get: (d) => d.costPerTrial, fmt: money2, strong: true, better: "down" },
+  { label: "Cost per start", hint: "spend ÷ (trials + direct buys)", get: (d) => d.costPerStart ?? null, fmt: money2, better: "down" },
   { label: "Cost per trial", hint: "Meta-reported", get: (d) => d.metaCostPerTrial, fmt: money2, better: "down" },
   { label: "Cost per trial", hint: "Meta spend ÷ Singular trials", get: (d) => d.singular?.costPerTrial ?? null, fmt: money2, strong: true, singular: true },
   { label: "Revenue", hint: "gross, before store fees", get: (d) => d.revenue, fmt: money0, strong: true, better: "up" },

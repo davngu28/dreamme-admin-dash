@@ -1367,6 +1367,8 @@ async function fetchPaid(
       .then((ts) =>
         fetchPaidDaily({
           trialStarts: ts,
+          directStarts: (from) =>
+            sbGet(`rc_direct_starts_daily?select=date,direct_starts&date=gte.${from}&order=date.asc&limit=40`),
           syncedInsights: (from) =>
             sbGet(
               `ad_insights_daily?select=date,campaign_id,campaign_name,spend,installs,trial_starts` +

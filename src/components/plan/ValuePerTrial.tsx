@@ -206,6 +206,13 @@ export function ValuePerTrial() {
         trial converts at 7.0 to 7.5 days. A payer is a trial with a subscription charge within {WINDOWS.payer} days; the 12-month projection is that
         first charge x 3.4 payments for monthly, x2 quarterly, x1 yearly, then x{NET_FACTOR} for Apple's 15% and tax. Unmatched trials (no user row):{" "}
         {int(data.unmatchedTrials)} of {int(data.totalTrials)}; they count only in All.
+        {data.directStarts ? (
+          <>
+            {" "}
+            Direct buys (first purchase with no free trial, from the no-trial monthly test on Nov 29): {int(data.directStarts)} in this window,
+            not in these numbers; the test is read in RevenueCat, and the Overview's Paid table shows them next to trials.
+          </>
+        ) : null}
       </InfoWell>
     </div>
   );

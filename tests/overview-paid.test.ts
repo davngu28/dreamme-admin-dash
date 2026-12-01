@@ -76,6 +76,20 @@ describe("buildPaidDaily", () => {
     expect(synced.yesterday.spend).toBe(790);
   });
 
+  it("adds direct buys and cost per start next to trials, without changing trials", () => {
+    const direct = new Map([["2026-11-06", 4]]);
+    const withDirect = buildPaidDaily({ ...base, meta, metaDates: new Set(days), trialsByDay: trials, directByDay: direct, revenueByDay: revenue });
+    expect(withDirect.yesterday.trials).toBe(120);
+    expect(withDirect.yesterday.directStarts).toBe(4);
+    expect(withDirect.yesterday.costPerStart).toBeCloseTo(790 / 124);
+    expect(withDirect.yesterday.costPerTrial).toBeCloseTo(790 / 120);
+    expect(withDirect.today.directStarts).toBe(0);
+    const failedDirect = buildPaidDaily({ ...base, meta, metaDates: new Set(days), trialsByDay: trials, directByDay: null, revenueByDay: revenue });
+    expect(failedDirect.yesterday.directStarts).toBeNull();
+    expect(failedDirect.yesterday.costPerStart).toBeNull();
+    expect(out.yesterday).not.toHaveProperty("directStarts");
+  });
+
   it("shows unknown when a source failed outright", () => {
     const failed = buildPaidDaily({ ...base, metaSource: null, meta: null, metaDates: null, trialsByDay: null, revenueByDay: null });
     expect(failed.yesterday.spend).toBeNull();
