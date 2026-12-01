@@ -18,7 +18,7 @@ import { mailerConfigured, sendOperationalAlert } from "@/lib/support/mailer";
 import type { OpsCheck } from "@/lib/overview";
 import type { UrgentAlert } from "@/lib/overview-alerts";
 import { errorsConfig } from "./ingest";
-import { listCrashFree, listIssues, listVersionUsers } from "./store";
+import { listCrashFree, listIssues, listVersionUsers, loadUsersRefresh, saveUsersRefresh } from "./store";
 import {
   buildIssueViews,
   computeHealth,
@@ -31,7 +31,6 @@ import {
   type IssueView,
   type VersionHealth,
   type VersionUsers,
-  versionUsersFresh,
 } from "./view";
 
 export interface ErrorWatch {
@@ -43,16 +42,18 @@ export interface ErrorWatch {
 }
 
 export async function loadErrorWatch(now = new Date()): Promise<ErrorWatch> {
-  const [{ issues, daily }, heartbeats, versionUsers] = await Promise.all([
+  const [{ issues, daily }, heartbeats, versionUsers, usersRefresh] = await Promise.all([
     listIssues(now),
     sbGet<Heartbeat[]>("internal", "err_heartbeat?select=source,last_at,last_release,events"),
     listVersionUsers(now),
+    loadUsersRefresh(),
   ]);
   const crashFree = await listCrashFree(now, versionUsers);
   const views = buildIssueViews(issues, daily, now);
-  const health = computeHealth({ heartbeats, versionUsers, daily }, now);
+  const health = computeHealth({ heartbeats, versionUsers, daily, usersRefresh }, now);
   // Crash-free alerts need fresh Mixpanel counts; the panel still shows what there is.
-  const judge = versionUsersFresh(versionUsers, now) ? crashFree : undefined;
+  // health.usersStale raises its own alert, so the pause is never silent.
+  const judge = usersRefresh.lastAt && !health.usersStale ? crashFree : undefined;
   return { views, health, crashFree, alerts: errorUrgents(views, health, now, { mailer: mailerConfigured(), crashFree: judge }) };
 }
 
@@ -73,7 +74,9 @@ export function errorOpsRows(h: ErrorHealth, now: Date): OpsCheck[] {
   const usersNote =
     users == null ? "users on the new version not counted yet" : `${users.toLocaleString("en-US")} ${users === 1 ? "person" : "people"} a day on ${MIN_REPORTING_VERSION}+`;
   const reports = h.store.reportsYesterday;
-  const storeNote = `from store phones: ${reports.toLocaleString("en-US")} yesterday · ${usersNote}`;
+  // A stale count is said first: the number after it is frozen, and the silence check is paused.
+  const staleNote = h.usersStale ? `user counts stale (Mixpanel last read ${ago(now, h.usersStale.lastAt)}): the no-reports check is paused · ` : "";
+  const storeNote = `${staleNote}from store phones: ${reports.toLocaleString("en-US")} yesterday · ${usersNote}`;
   return [
     {
       key: "errors-self-test",
@@ -95,7 +98,7 @@ export function errorOpsRows(h: ErrorHealth, now: Date): OpsCheck[] {
       lastAt: h.store.lastAt,
       ageHours: hours(h.store.lastAt),
       expectHours: 24,
-      state: h.silence?.level ? "late" : "ok",
+      state: h.silence?.level || h.usersStale ? "late" : "ok",
       note: storeNote,
       urgent: false,
     },
@@ -199,6 +202,11 @@ export async function runErrorWatch(origin: string, opts: { dry?: boolean } = {}
   };
   const selfTest = await step(() => sendSelfTest(origin));
   const versionUsers = await step(() => refreshVersionUsers());
+  // Keep the outcome, so a refresh that keeps failing can say why (Overview, alert, Errors tab).
+  // "fresh" means no attempt was made, so there is nothing to record.
+  if ("error" in versionUsers) await saveUsersRefresh({ ok: false, error: versionUsers.error });
+  else if (versionUsers.refreshed) await saveUsersRefresh({ ok: true });
+  else if (versionUsers.detail !== "fresh") await saveUsersRefresh({ ok: false, error: versionUsers.detail });
   const now = new Date();
   const watch = await step(() => loadErrorWatch(now));
   if ("error" in watch) return { ok: false, selfTest, versionUsers, error: watch.error };

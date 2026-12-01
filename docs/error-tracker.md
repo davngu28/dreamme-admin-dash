@@ -83,7 +83,7 @@ Sentry's "release health" needs sessions, and the app keeps them off on purpose 
 - **Only 1.6.0+ is listed.** Older versions report to sentry.io, so here they would read 100%. They are never used as the baseline for a comparison.
 - **Errors tab:** "Crash-free users by version" (7 days, newest version first, share of users, crashed people per day on one scale). A version with under 200 user-days is shown with "too few people to judge".
 - **Alerts** (`crashFreeUrgents`, through the same email + Overview path), judged on yesterday plus today so far, only with 200+ user-days and 5+ people crashed: under 99% crash-free is a warning (Play's bad-behaviour line is 1.09% of daily users), under 97% with 10+ crashed is critical, and the newest version crashing at least twice as often as the one before it (and half a point worse) is a warning.
-- **No alert on stale user counts.** Crash users count in real time, Mixpanel users are refreshed every 3 h. If that refresh stops, the denominator freezes low and a healthy version would look like it is crashing, so crash-free alerts are skipped when the newest `fetched_at` is over 8 hours old (`versionUsersFresh`). The panel still shows what there is.
+- **No alert on stale user counts.** Crash users count in real time, Mixpanel users are refreshed every 3 h. If that refresh stops, the denominator freezes low and a healthy version would look like it is crashing, so crash-free alerts are paused when Mixpanel was last read over 6 hours ago. The pause is never silent: see "Stale user counts" below.
 - Not split by iOS / Android: Mixpanel users per version are not fetched per platform yet. `err_crash_users.platform` is stored for when they are.
 
 ### Resolve in next version, snooze, ignore until more users (0127)
@@ -157,7 +157,7 @@ The error watch runs inside the DAD, so it can't see the DAD being down, and not
 | `200 {"ok":true,"db":"ok","watch":"ok"}` | all good |
 
 - It reads one row (`err_heartbeat`, source `canary`) and caches the answer 30 seconds per server instance. It returns the two states, the self-test's age in minutes and a timestamp, nothing else.
-- **No outside checker is set up yet.** Point one at `https://dreamme-admin-dash.vercel.app/api/health`, every 5 minutes, alerting on any non-200 for 2 checks in a row (one deploy can blip). Options that cost nothing: Sentry's uptime monitor in the existing `dreamme-2q` org (no new account), UptimeRobot, Better Stack. Creating an account or a monitor is Dan's call.
+- **Outside checker (set up 2026-12-01):** Sentry uptime monitor `11127288`, "DAD health (dashboard, database, error watch)", in the old sentry.io org `dreamme-2q`, project `dreamme`. It fetches `https://dreamme-admin-dash.vercel.app/api/health` every 5 minutes with a 15 s timeout and marks the DAD down after 2 failed checks in a row (one deploy can blip). Whether its checks arrive, and who its alert emails, was not confirmed on the day; look at the monitor page.
 
 ### Still open after this pass
 
@@ -165,3 +165,17 @@ The error watch runs inside the DAD, so it can't see the DAD being down, and not
 - **Supabase edge functions** don't report into the tracker.
 - **Crash-free by platform** (iOS / Android) needs Mixpanel users per version per platform.
 - **Real-data check:** everything above was tested with unit tests, with each migration run on live inside a rolled-back transaction, and with the UI driven in a browser on fixture data. The first week of real 1.6.0+ traffic should be read against it: crash-free numbers, the first server issue, and the first Monday digest.
+
+### Stale user counts (0132)
+
+Crash-free users and the "no reports from store phones" check both divide by Mixpanel users per app version (`err_version_users`, refreshed every 3 h by the watch). On 2026-12-01 the DAD's Mixpanel service account started getting 403 on queries, the refresh failed every run, and both checks kept running on a frozen count without a word. Now:
+
+- **Stale** = Mixpanel was read at some point, but not in the last 6 hours (`VERSION_USERS_STALE_HOURS`, two missed refreshes). The time is the newest `fetched_at` over all rows, not only the 7-day window, so a long outage still reads as stale. Never read at all is not "stale"; that stays "users on the new version not counted yet".
+- **What is paused while stale:** crash-free alerts and the silence check (`computeHealth` leaves `silence` null). Alerts that count events only (new issue, came back, spiking, self-test, server errors) are not affected.
+- **What says so:**
+  - an alert `errors:users-stale` (warning) on the Overview and by email, once per outage (its fingerprint is the time of the last good read), quoting the last error;
+  - the Overview's "App error reports" row goes late and its note starts with "user counts stale (Mixpanel last read 7h ago): the no-reports check is paused";
+  - the Errors tab's crash-free panel says the numbers are out of date, since when, and the last error;
+  - the Monday digest has a "User counts: STALE" line.
+- **The real error is kept.** `refreshVersionUsers` already threw Mixpanel's own text ("Mixpanel 403: ..."), but it only went into the cron's JSON answer. The watch now writes each attempt's outcome to `err_watch_state` (key `version_users_refresh`, value `{ ok, error, at }`); a later success clears the error. Before migration 0132 the warning still works, without the error text.
+- **Fixing the cause is not in the code:** the service account (`MIXPANEL_SERVICE_ACCOUNT_USER`) needs query/read access to the Mixpanel project again. Once a refresh succeeds the alert clears by itself on the next 15-minute run.

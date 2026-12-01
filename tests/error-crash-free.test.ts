@@ -200,7 +200,7 @@ describe("crashFreeUrgents", () => {
 describe("versionUsersFresh", () => {
   const row = (hoursAgo: number): VersionUsers => ({ day: "2026-12-03", version: "1.6.0", users: 10, fetched_at: new Date(now.getTime() - hoursAgo * 3_600_000).toISOString() });
 
-  it("is fresh while Mixpanel was read in the last 8 hours", () => {
+  it("is fresh while Mixpanel was read in the last 6 hours", () => {
     expect(versionUsersFresh([row(30), row(2)], now)).toBe(true);
     expect(versionUsersFresh([row(9), row(30)], now)).toBe(false);
   });

@@ -8,8 +8,8 @@
  */
 import * as React from "react";
 import { thStyle } from "../porcelain";
-import { CRASH_FREE_DAYS, CRASH_FREE_WARN, CRASH_MIN_USER_DAYS, MIN_REPORTING_VERSION, pct, type VersionHealth } from "@/lib/errors/view";
-import { Bars, n } from "./shared";
+import { CRASH_FREE_DAYS, CRASH_FREE_WARN, CRASH_MIN_USER_DAYS, MIN_REPORTING_VERSION, pct, type UsersStale, type VersionHealth } from "@/lib/errors/view";
+import { ago, Bars, n, when } from "./shared";
 
 const MAX_ROWS = 4;
 
@@ -27,7 +27,7 @@ function caveat(v: VersionHealth): string | null {
   return null;
 }
 
-export function CrashFree({ versions, isMobile }: { versions: VersionHealth[]; isMobile: boolean }) {
+export function CrashFree({ versions, stale, isMobile }: { versions: VersionHealth[]; stale?: UsersStale | null; isMobile: boolean }) {
   // Nothing loaded (before migration 0126) or Mixpanel has no rows yet.
   if (!versions.length) return null;
   const reporting = versions.filter((v) => v.reporting);
@@ -43,6 +43,14 @@ export function CrashFree({ versions, isMobile }: { versions: VersionHealth[]; i
       <h3 id="crash-free-title" style={{ font: "650 15px var(--font-ui)", color: "var(--ink)", margin: "0 0 10px" }}>
         Crash-free users by version
       </h3>
+
+      {stale && (
+        <p role="status" style={{ font: "400 13px/1.55 var(--font-ui)", color: "var(--warning-text)", margin: "0 2px 12px", maxWidth: "78ch", overflowWrap: "anywhere" }}>
+          <strong style={{ fontWeight: 650 }}>These numbers are out of date.</strong> The people-per-version counts come from Mixpanel, which was last read{" "}
+          {ago(stale.lastAt)} ({when(stale.lastAt)}). Crash-free alerts and the no-reports check are paused until it works again.
+          {stale.error ? ` Last error: ${stale.error.slice(0, 220)}` : ""}
+        </p>
+      )}
 
       {rows.length === 0 ? (
         <p style={{ font: "400 13px/1.5 var(--font-ui)", color: "var(--ink-3)", margin: 0 }}>

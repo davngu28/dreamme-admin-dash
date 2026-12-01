@@ -14,7 +14,7 @@ import { ErrorBanner, FilterPill, InfoWell, Segmented, StatStrip, StatusPill, th
 import { controlStyle, Select } from "../competitor-ads/parts";
 import { useIsMobile } from "@/lib/useIsMobile";
 import type { IssueRow } from "@/lib/errors/store";
-import type { Connection, IssueView, VersionHealth } from "@/lib/errors/view";
+import type { Connection, IssueView, UsersStale, VersionHealth } from "@/lib/errors/view";
 import { ago, Bars, Flag, n, PLATFORM_LABEL, shortRelease } from "./shared";
 import { IssueDrawer } from "./IssueDrawer";
 import { CrashFree } from "./CrashFree";
@@ -27,6 +27,8 @@ interface Payload {
   views: IssueView<IssueRow>[];
   /** Crash-free users per version; empty before migration 0126. */
   crashFree?: VersionHealth[];
+  /** Set when Mixpanel users per version stopped refreshing. */
+  usersStale?: UsersStale | null;
 }
 
 type Filter = "attention" | "unresolved" | "resolved" | "ignored";
@@ -181,7 +183,7 @@ export function Errors() {
             ]}
           />
 
-          <CrashFree versions={data.crashFree ?? []} isMobile={isMobile} />
+          <CrashFree versions={data.crashFree ?? []} stale={data.usersStale ?? null} isMobile={isMobile} />
 
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "20px 0 12px" }}>
             <FilterPill label="Needs a look" count={counts.attention} attention={counts.attention > 0} selected={filter === "attention"} onClick={() => setFilter("attention")} />

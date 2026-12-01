@@ -9,7 +9,7 @@ import { easternDateOffset } from "@/lib/socialViews";
 import type { MapKey } from "./symbolicate";
 import { symbolicateExceptions } from "./symbolicate";
 import { appVersionOf, userKeyFor, versionKey, type ExceptionValue, type Summary } from "./event";
-import { CRASH_FREE_DAYS, crashFreeByVersion, newestVersion, statusPatch, type CrashDaily, type StatusAction, type TagRow, type UserIssue, type UserIssueLink, type VersionHealth, type VersionUsers, userIssueList } from "./view";
+import { CRASH_FREE_DAYS, crashFreeByVersion, newestVersion, statusPatch, type CrashDaily, type StatusAction, type TagRow, type UserIssue, type UserIssueLink, type UsersRefresh, type VersionHealth, type VersionUsers, userIssueList } from "./view";
 
 const URL_ = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
 const KEY = (process.env.DM_INTERNAL_SUPABASE_SERVICE_ROLE_KEY ?? process.env.SUPABASE_SERVICE_ROLE_KEY) ?? "";
@@ -134,6 +134,38 @@ export async function listIssues(now = new Date()) {
 /** Mixpanel users per version for the crash-free window (also feeds the silence check). */
 export const listVersionUsers = (now = new Date()) =>
   sbGet<VersionUsers[]>("internal", `err_version_users?select=day,version,users,fetched_at&day=gte.${easternDateOffset(CRASH_FREE_DAYS - 1, now)}&order=day.desc`);
+
+const USERS_REFRESH_KEY = "version_users_refresh";
+
+/**
+ * When Mixpanel users per version were last read, and the error of the last
+ * failed refresh. The time is the newest fetched_at over ALL rows (not only
+ * the crash-free window), so a long outage still reads as stale. The error
+ * comes from err_watch_state (migration 0132; missing table = no error text).
+ */
+export async function loadUsersRefresh(): Promise<UsersRefresh> {
+  const [newest, state] = await Promise.all([
+    sbGet<{ fetched_at: string }[]>("internal", "err_version_users?select=fetched_at&order=fetched_at.desc&limit=1"),
+    sbGet<{ value: { ok?: boolean; error?: string | null } }[]>("internal", `err_watch_state?select=value&key=eq.${USERS_REFRESH_KEY}`).catch(() => []),
+  ]);
+  const v = state[0]?.value;
+  return { lastAt: newest[0]?.fetched_at ?? null, error: v && v.ok === false && typeof v.error === "string" ? v.error : null };
+}
+
+/** Remember how the last refresh attempt went (the watch calls this; never throws). */
+export async function saveUsersRefresh(result: { ok: boolean; error?: string | null }, now = new Date()): Promise<void> {
+  try {
+    const res = await fetch(`${URL_}/rest/v1/err_watch_state?on_conflict=key`, {
+      method: "POST",
+      headers: { ...headers(), Prefer: "resolution=merge-duplicates,return=minimal" },
+      body: JSON.stringify({ key: USERS_REFRESH_KEY, value: { ok: result.ok, error: result.ok ? null : (result.error ?? "unknown error").slice(0, 400), at: now.toISOString() }, updated_at: now.toISOString() }),
+      cache: "no-store",
+    });
+    if (!res.ok) console.error("[errors] could not save the users refresh state", res.status);
+  } catch (e) {
+    console.error("[errors] could not save the users refresh state", e instanceof Error ? e.message : e);
+  }
+}
 
 /** Crash-free users per version. Empty until migration 0126 is applied. */
 export async function listCrashFree(now = new Date(), versionUsers?: VersionUsers[]): Promise<VersionHealth[]> {
