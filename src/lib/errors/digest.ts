@@ -110,6 +110,14 @@ export function buildErrorDigest(inp: { views: IssueView[]; crashFree: VersionHe
       : `Store phones: ${plural(inp.health.store.reportsYesterday, "report")} yesterday${inp.health.users.count != null ? `, ${plural(inp.health.users.count, "person", "people")} a day on ${MIN_REPORTING_VERSION}+` : ""}.`,
   );
 
+  if (inp.health.usersStale) {
+    const u = inp.health.usersStale;
+    lines.push(
+      `User counts: STALE. Mixpanel was last read ${Math.round(u.hours)} hours ago, so the crash-free numbers above are out of date and the no-reports check is paused.` +
+        (u.error ? ` Last error: ${clip(u.error, 200)}` : ""),
+    );
+  }
+
   lines.push("", `Open the Errors tab: ${inp.dashUrl}/?tab=errors`, "", "Sent by the DreamMe dashboard every Monday. Urgent problems are emailed as they happen; this is the summary.");
 
   const subject = lead?.crashFree != null

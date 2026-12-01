@@ -6,8 +6,8 @@ import { NextResponse } from "next/server";
 import { checkAdminAuth } from "@/lib/auth-ingest";
 import { MissingTableError, internalConfigured } from "@/lib/revenue-plan/db";
 import { errorsConfig } from "@/lib/errors/ingest";
-import { listCrashFree, listIssues } from "@/lib/errors/store";
-import { buildIssueViews, connectionState } from "@/lib/errors/view";
+import { listCrashFree, listIssues, loadUsersRefresh } from "@/lib/errors/store";
+import { buildIssueViews, connectionState, usersStaleOf } from "@/lib/errors/view";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,7 +17,7 @@ export async function GET(req: Request) {
   if (!internalConfigured()) return NextResponse.json({ ok: false, error: "Supabase service role not configured" }, { status: 500 });
   const now = new Date();
   try {
-    const [{ issues, daily }, crashFree] = await Promise.all([listIssues(now), listCrashFree(now)]);
+    const [{ issues, daily }, crashFree, usersRefresh] = await Promise.all([listIssues(now), listCrashFree(now), loadUsersRefresh().catch(() => null)]);
     const views = buildIssueViews(issues, daily, now);
     const cfg = errorsConfig();
     return NextResponse.json({
@@ -28,6 +28,7 @@ export async function GET(req: Request) {
       connection: connectionState(issues, now),
       views,
       crashFree,
+      usersStale: usersStaleOf(usersRefresh, now),
     });
   } catch (e) {
     if (e instanceof MissingTableError) {

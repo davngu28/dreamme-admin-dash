@@ -308,8 +308,35 @@ export interface VersionUsers {
   fetched_at?: string;
 }
 
-/** Users per version are refreshed every 3 h; older than this and they can't be divided by. */
-export const VERSION_USERS_STALE_HOURS = 8;
+/** Users per version are refreshed every 3 h; two missed refreshes and they are stale. */
+export const VERSION_USERS_STALE_HOURS = 6;
+
+/** What the watch knows about its Mixpanel refresh (err_version_users.fetched_at, err_watch_state). */
+export interface UsersRefresh {
+  /** Newest fetched_at over all rows; null when Mixpanel was never read. */
+  lastAt: string | null;
+  /** The error of the last failed refresh, when the newest attempt failed. */
+  error: string | null;
+}
+
+/** Users per version that are too old to divide by. */
+export interface UsersStale {
+  lastAt: string;
+  hours: number;
+  error: string | null;
+}
+
+/**
+ * Stale = Mixpanel was read at some point, but not in the last
+ * VERSION_USERS_STALE_HOURS. Never read at all is not "stale": that is the
+ * "not counted yet" state the watch already words.
+ */
+export function usersStaleOf(refresh: UsersRefresh | null | undefined, now: Date): UsersStale | null {
+  if (!refresh?.lastAt) return null;
+  const hours = (now.getTime() - Date.parse(refresh.lastAt)) / 3_600_000;
+  if (!(hours > VERSION_USERS_STALE_HOURS)) return null;
+  return { lastAt: refresh.lastAt, hours, error: refresh.error };
+}
 
 /**
  * Were the Mixpanel counts read recently? Crash users keep counting in real
@@ -326,8 +353,10 @@ export interface ErrorHealth {
   store: { lastAt: string | null; reportsYesterday: number };
   /** People a day on reporting versions (bigger of Mixpanel's two newest days; null = not fetched yet). */
   users: { day: string | null; count: number | null };
-  /** Reports expected during the current silence; null while reports are arriving. */
+  /** Reports expected during the current silence; null while reports are arriving, or while user counts are stale. */
   silence: { hours: number; expected: number; level: "critical" | "warning" | null } | null;
+  /** Set when Mixpanel users per version stopped refreshing: crash-free and silence checks are paused. */
+  usersStale?: UsersStale | null;
 }
 
 /** "1.6.0" >= "1.5.10" and so on. Non-numeric parts count as 0. */
@@ -340,7 +369,7 @@ export function versionAtLeast(v: string, min: string): boolean {
   return true;
 }
 
-export function computeHealth(inp: { heartbeats: Heartbeat[]; versionUsers: VersionUsers[]; daily: DailyLike[] }, now: Date): ErrorHealth {
+export function computeHealth(inp: { heartbeats: Heartbeat[]; versionUsers: VersionUsers[]; daily: DailyLike[]; usersRefresh?: UsersRefresh | null }, now: Date): ErrorHealth {
   const hb = (s: EventSource) => inp.heartbeats.find((h) => h.source === s) ?? null;
   const canary = hb("canary");
   const store = hb("store");
@@ -361,8 +390,10 @@ export function computeHealth(inp: { heartbeats: Heartbeat[]; versionUsers: Vers
   const count = best ? best[1] : null;
 
   const sinceStore = store ? (now.getTime() - Date.parse(store.last_at)) / 3_600_000 : Infinity;
+  // A frozen user count can't say how many reports to expect, so silence is not judged on it.
+  const usersStale = usersStaleOf(inp.usersRefresh, now);
   let silence: ErrorHealth["silence"] = null;
-  if (count != null && sinceStore >= 1) {
+  if (count != null && sinceStore >= 1 && !usersStale) {
     const hours = Math.min(sinceStore, store ? SILENCE_WINDOW_HOURS : NEVER_SEEN_WINDOW_HOURS);
     const expected = (count * EXPECTED_REPORTS_PER_USER_DAY * hours) / 24;
     silence = { hours, expected, level: expected >= 15 ? "critical" : expected >= 5 ? "warning" : null };
@@ -376,6 +407,7 @@ export function computeHealth(inp: { heartbeats: Heartbeat[]; versionUsers: Vers
     store: { lastAt: store?.last_at ?? null, reportsYesterday },
     users: { day: newestDay, count },
     silence,
+    usersStale,
   };
 }
 
@@ -545,7 +577,9 @@ export function crashFreeUrgents(health: VersionHealth[]): UrgentAlert[] {
  *  - silence: store phones should have sent 5+ reports by now and sent none
  *    (critical at 15);
  *  - a new issue seen on a test build on a real phone (ahead of release);
- *  - a version crashing more than it should (crashFreeUrgents).
+ *  - a version crashing more than it should (crashFreeUrgents);
+ *  - Mixpanel users per version gone stale (the two checks above that divide
+ *    by them are paused, and this says so).
  */
 export function errorUrgents(
   views: IssueView[],
@@ -660,6 +694,22 @@ export function errorUrgents(
       detail:
         `${health.store.lastAt ? `Last one ${relAgo(now, health.store.lastAt)}` : "None yet"}, while ${plural(health.users.count ?? 0, "person", "people")} used ${MIN_REPORTING_VERSION} or later. ` +
         `About ${Math.round(s.expected)} were expected in that time, so the app has probably stopped sending.`,
+      link,
+    });
+  }
+
+  if (health.usersStale) {
+    const u = health.usersStale;
+    out.push({
+      id: "errors:users-stale",
+      // The time of the last good read: one alert (and one email) per outage.
+      fingerprint: u.lastAt,
+      level: "warning",
+      title: "User counts per app version are stale",
+      detail:
+        `Mixpanel was last read ${relAgo(now, u.lastAt)} (it should refresh every 3 hours). ` +
+        (u.error ? `Last error: ${u.error.slice(0, 220)}. ` : "") +
+        "Crash-free alerts and the no-reports check are paused until it works again.",
       link,
     });
   }
