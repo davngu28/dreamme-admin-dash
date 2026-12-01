@@ -110,6 +110,13 @@ export function Errors() {
     void load();
   }, [load]);
 
+  // An issue is addressable as ?tab=errors&issue=<id> (the Support Inbox links here).
+  // Read on mount, so the server render and the first client render agree.
+  React.useEffect(() => {
+    const id = Number(new URLSearchParams(window.location.search).get("issue"));
+    if (Number.isInteger(id) && id > 0) setOpenId(id);
+  }, []);
+
   // Open the needs-a-look view only when there is something in it.
   const views = data?.views ?? [];
   const counts: Record<Filter, number> = {

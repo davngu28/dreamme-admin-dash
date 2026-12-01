@@ -8,8 +8,8 @@ import { MissingTableError, sbAll, sbGet } from "@/lib/revenue-plan/db";
 import { easternDateOffset } from "@/lib/socialViews";
 import type { MapKey } from "./symbolicate";
 import { symbolicateExceptions } from "./symbolicate";
-import { appVersionOf, versionKey, type ExceptionValue, type Summary } from "./event";
-import { CRASH_FREE_DAYS, crashFreeByVersion, newestVersion, statusPatch, type CrashDaily, type StatusAction, type TagRow, type VersionHealth, type VersionUsers } from "./view";
+import { appVersionOf, userKeyFor, versionKey, type ExceptionValue, type Summary } from "./event";
+import { CRASH_FREE_DAYS, crashFreeByVersion, newestVersion, statusPatch, type CrashDaily, type StatusAction, type TagRow, type UserIssue, type UserIssueLink, type VersionHealth, type VersionUsers, userIssueList } from "./view";
 
 const URL_ = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
 const KEY = (process.env.DM_INTERNAL_SUPABASE_SERVICE_ROLE_KEY ?? process.env.SUPABASE_SERVICE_ROLE_KEY) ?? "";
@@ -165,6 +165,32 @@ export async function getIssue(id: number, now = new Date()) {
     }),
   ]);
   return { issue: issues[0] ?? null, daily, samples, tags };
+}
+
+/**
+ * The error issues one app user hit, for the Support Inbox. Looked up by the
+ * hash the user is counted under; signed-out reports (device hash) can't be
+ * tied to an account. Null when the id is not an app user id.
+ */
+export async function listUserIssues(appUserId: string): Promise<UserIssue[] | null> {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(appUserId)) return null;
+  const key = userKeyFor(appUserId.toLowerCase());
+  const keys = appUserId === appUserId.toLowerCase() ? [key] : [key, userKeyFor(appUserId)];
+  const filter = `user_key=in.(${keys.join(",")})&order=first_seen.desc&limit=40`;
+  let links: UserIssueLink[];
+  try {
+    links = await sbGet<UserIssueLink[]>("internal", `err_issue_users?select=issue_id,first_seen,last_seen,events&${filter}`);
+  } catch (e) {
+    if (!missingColumn(e)) throw e;
+    links = await sbGet<UserIssueLink[]>("internal", `err_issue_users?select=issue_id,first_seen&${filter}`);
+  }
+  if (!links.length) return [];
+  const ids = [...new Set(links.map((l) => l.issue_id))];
+  const issues = await sbGet<Pick<IssueRow, "id" | "title" | "culprit" | "platform" | "status" | "handled" | "mechanism">[]>(
+    "internal",
+    `err_issues?select=id,title,culprit,platform,status,handled,mechanism&id=in.(${ids.join(",")})`,
+  );
+  return userIssueList(links, issues);
 }
 
 export async function getEvent(eventId: string): Promise<EventRow | null> {

@@ -221,6 +221,9 @@ export function versionKey(version: string | null): number[] | null {
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 
+/** The key a signed-in app user is counted under (err_issue_users.user_key). Never the id itself. */
+export const userKeyFor = (appUserId: string) => sha(`u:${appUserId}`).slice(0, 32);
+
 function occurredAt(event: Json, now: Date): string {
   const t = event.timestamp;
   let d: Date | null = null;
@@ -264,7 +267,7 @@ export function summarize(event: Json, now = new Date()): Summary {
   const user = obj(event.user);
   const userId = str(user?.id);
   const deviceHash = str(app?.device_app_hash);
-  const userKey = userId ? sha(`u:${userId}`).slice(0, 32) : deviceHash ? sha(`d:${deviceHash}`).slice(0, 32) : null;
+  const userKey = userId ? userKeyFor(userId) : deviceHash ? sha(`d:${deviceHash}`).slice(0, 32) : null;
 
   return {
     event_id: (str(event.event_id) ?? sha(`${key}|${now.toISOString()}|${Math.random()}`)).replace(/-/g, "").slice(0, 64),

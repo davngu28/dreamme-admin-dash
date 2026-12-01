@@ -127,6 +127,39 @@ export function buildIssueViews<T extends IssueLike>(issues: T[], daily: DailyLi
   });
 }
 
+/** One user's link to an issue (err_issue_users). last_seen and events come with migration 0130. */
+export interface UserIssueLink {
+  issue_id: number;
+  first_seen: string;
+  last_seen?: string | null;
+  events?: number | null;
+}
+
+export interface UserIssue {
+  id: number;
+  title: string;
+  culprit: string | null;
+  platform: string | null;
+  status: IssueLike["status"];
+  crash: boolean;
+  /** When this user last hit it (their first time, before migration 0130). */
+  lastHit: string;
+  /** How many times this user hit it; null when not counted yet. */
+  times: number | null;
+}
+
+/** A user's issues for the Support Inbox, most recently hit first. Ignored issues are left out. */
+export function userIssueList(links: UserIssueLink[], issues: Pick<IssueLike, "id" | "title" | "culprit" | "platform" | "status" | "handled" | "mechanism">[]): UserIssue[] {
+  const byId = new Map(issues.map((i) => [i.id, i]));
+  const out: UserIssue[] = [];
+  for (const l of links) {
+    const i = byId.get(l.issue_id);
+    if (!i || i.status === "ignored") continue;
+    out.push({ id: i.id, title: i.title, culprit: i.culprit, platform: i.platform, status: i.status, crash: isCrash(i), lastHit: l.last_seen ?? l.first_seen, times: l.events ?? null });
+  }
+  return out.sort((a, b) => b.lastHit.localeCompare(a.lastHit));
+}
+
 /** Events per issue per release / os / device (err_issue_tags, migration 0129). */
 export interface TagRow {
   key: string;

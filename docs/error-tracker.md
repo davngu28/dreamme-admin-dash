@@ -118,3 +118,12 @@ Sentry's "release health" needs sessions, and the app keeps them off on purpose 
 - The migration fills `release` in exactly from `err_issue_daily` for issues that have no release rows yet. OS and device start counting from the migration on.
 - The issue drawer shows "Where it happens": the top five of each as bars with their share of events, the rest folded into "N more" (`tagBreakdown` in `view.ts`, `TagBars.tsx`). It replaces the old per-version line under the 30-day chart, which is kept only as the fallback before the migration.
 - A server issue shows one column, "Deploy" (the commit).
+
+### A user's errors in the Support Inbox (0130)
+
+- When a support thread maps to an app user (`user_context.appUserId` / `resolved_app_user_id`), the right rail shows an "App errors" card: the issues that user hit, most recent first, five shown, each linking to `?tab=errors&issue=<id>` (the Errors tab opens that issue's drawer).
+- The lookup is by hash. `err_issue_users.user_key` is `sha256("u:" + app user id)` cut to 32 characters (`userKeyFor` in `event.ts`), so the id itself is never stored there or sent to the database. `err_events.user_id` could not be used: it only exists on the 15 stored samples.
+- Migration 0130 adds `last_seen` and `events` to `err_issue_users` (when this user last hit the issue, and how often) and an index on `user_key`. Before it, the card shows the first time only.
+- `GET /api/errors/user/<app user id>` is admin only. For a viewer, or when the lookup fails, the card is simply not shown.
+- Signed-out reports are counted under a device hash and can't be tied to an account. Ignored issues are left out.
+- Only app 1.6.0+ reports here, so "None recorded" does not clear an older version.
