@@ -1,12 +1,13 @@
 /**
  * Errors tab: GET the issue list (admin). Issues, 14-day series, headline
- * numbers, crash-free users per version and whether the tracker is receiving. src/lib/errors/.
+ * numbers, each issue's urgency grade, crash-free users per version and whether the tracker is receiving. src/lib/errors/.
  */
 import { NextResponse } from "next/server";
 import { checkAdminAuth } from "@/lib/auth-ingest";
 import { MissingTableError, internalConfigured } from "@/lib/revenue-plan/db";
 import { errorsConfig } from "@/lib/errors/ingest";
-import { listCrashFree, listIssues, loadUsersRefresh } from "@/lib/errors/store";
+import { listCrashFree, listIssueReach, listIssues, loadUsersRefresh } from "@/lib/errors/store";
+import { gradeIssues, versionUsersMap } from "@/lib/errors/urgency";
 import { buildIssueViews, connectionState, usersStaleOf } from "@/lib/errors/view";
 
 export const runtime = "nodejs";
@@ -17,8 +18,10 @@ export async function GET(req: Request) {
   if (!internalConfigured()) return NextResponse.json({ ok: false, error: "Supabase service role not configured" }, { status: 500 });
   const now = new Date();
   try {
-    const [{ issues, daily }, crashFree, usersRefresh] = await Promise.all([listIssues(now), listCrashFree(now), loadUsersRefresh().catch(() => null)]);
-    const views = buildIssueViews(issues, daily, now);
+    const [{ issues, daily }, crashFree, usersRefresh, reach] = await Promise.all([listIssues(now), listCrashFree(now), loadUsersRefresh().catch(() => null), listIssueReach()]);
+    const usersStale = usersStaleOf(usersRefresh, now);
+    // Each issue with its urgency grade and one-line reason (src/lib/errors/urgency.ts).
+    const views = gradeIssues(buildIssueViews(issues, daily, now), { now, reach, versionUsers: usersRefresh?.lastAt && !usersStale ? versionUsersMap(crashFree) : undefined });
     const cfg = errorsConfig();
     return NextResponse.json({
       ok: true,
@@ -28,7 +31,7 @@ export async function GET(req: Request) {
       connection: connectionState(issues, now),
       views,
       crashFree,
-      usersStale: usersStaleOf(usersRefresh, now),
+      usersStale,
     });
   } catch (e) {
     if (e instanceof MissingTableError) {

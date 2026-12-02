@@ -5,8 +5,9 @@
  *   into the Overview's alerts and its two Pipeline health rows.
  * - runErrorWatch (pg_cron 'err-watch', every 15 min, /api/cron/error-watch):
  *   sends the self-test through the app's own ingest URL, refreshes users per
- *   version from Mixpanel (at most every 3 hours), and emails alerts that
- *   haven't been emailed before (err_alerts_sent).
+ *   version from Mixpanel (at most every 3 hours), and emails the alerts that
+ *   are urgent (emailable in ./view.ts) and haven't been emailed before
+ *   (err_alerts_sent).
  *
  * Rules are pure, in ./view.ts (computeHealth, errorUrgents). Migration 0125.
  */
@@ -18,7 +19,8 @@ import { mailerConfigured, sendOperationalAlert } from "@/lib/support/mailer";
 import type { OpsCheck } from "@/lib/overview";
 import type { UrgentAlert } from "@/lib/overview-alerts";
 import { errorsConfig } from "./ingest";
-import { listCrashFree, listIssues, listVersionUsers, loadUsersRefresh, saveUsersRefresh } from "./store";
+import { listCrashFree, listIssueReach, listIssues, listVersionUsers, loadUsersRefresh, saveUsersRefresh } from "./store";
+import { gradeIssues, versionUsersMap } from "./urgency";
 import {
   buildIssueViews,
   computeHealth,
@@ -42,15 +44,17 @@ export interface ErrorWatch {
 }
 
 export async function loadErrorWatch(now = new Date()): Promise<ErrorWatch> {
-  const [{ issues, daily }, heartbeats, versionUsers, usersRefresh] = await Promise.all([
+  const [{ issues, daily }, heartbeats, versionUsers, usersRefresh, reach] = await Promise.all([
     listIssues(now),
     sbGet<Heartbeat[]>("internal", "err_heartbeat?select=source,last_at,last_release,events"),
     listVersionUsers(now),
     loadUsersRefresh(),
+    listIssueReach(),
   ]);
   const crashFree = await listCrashFree(now, versionUsers);
-  const views = buildIssueViews(issues, daily, now);
   const health = computeHealth({ heartbeats, versionUsers, daily, usersRefresh }, now);
+  // Every issue gets its urgency grade; a stale user count can't give a share of a version's users.
+  const views = gradeIssues(buildIssueViews(issues, daily, now), { now, reach, versionUsers: usersRefresh.lastAt && !health.usersStale ? versionUsersMap(crashFree) : undefined });
   // Crash-free alerts need fresh Mixpanel counts; the panel still shows what there is.
   // health.usersStale raises its own alert, so the pause is never silent.
   const judge = usersRefresh.lastAt && !health.usersStale ? crashFree : undefined;
@@ -181,7 +185,7 @@ export async function emailNewAlerts(alerts: UrgentAlert[], dashUrl: string, dry
     "",
     `Open the Errors tab: ${dashUrl}/?tab=errors`,
     "",
-    "Sent by the DreamMe dashboard's error watch (every 15 minutes). Each problem is emailed once; it stays on the Overview until it clears.",
+    "Sent by the DreamMe dashboard's error watch (every 15 minutes). Only urgent problems are emailed, each one once; everything else is on the Errors tab and in Monday's digest.",
   ].join("\n\n");
   await sendOperationalAlert({ subject, bodyText });
   await sbUpsert(

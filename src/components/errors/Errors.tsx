@@ -14,8 +14,9 @@ import { ErrorBanner, FilterPill, InfoWell, Segmented, StatStrip, StatusPill, th
 import { controlStyle, Select } from "../competitor-ads/parts";
 import { useIsMobile } from "@/lib/useIsMobile";
 import type { IssueRow } from "@/lib/errors/store";
-import type { Connection, IssueView, UsersStale, VersionHealth } from "@/lib/errors/view";
-import { ago, Bars, Flag, n, PLATFORM_LABEL, shortRelease } from "./shared";
+import type { Connection, IssueView, Urgency, UsersStale, VersionHealth } from "@/lib/errors/view";
+import { URGENCY_LABEL, URGENCY_MEANING, URGENCY_ORDER, urgencyRank } from "@/lib/errors/urgency";
+import { ago, Bars, Flag, n, PLATFORM_LABEL, shortRelease, UrgencyBadge } from "./shared";
 import { IssueDrawer } from "./IssueDrawer";
 import { CrashFree } from "./CrashFree";
 
@@ -32,7 +33,8 @@ interface Payload {
 }
 
 type Filter = "attention" | "unresolved" | "resolved" | "ignored";
-type Sort = "last_seen" | "week" | "users" | "first_seen";
+type Sort = "urgency" | "last_seen" | "week" | "users" | "first_seen";
+type UrgencyFilter = "all" | Urgency;
 type Platform = "all" | "javascript" | "cocoa" | "java" | "node";
 
 const needsLook = (v: IssueView<IssueRow>) => v.issue.status === "unresolved" && (v.isNew || v.regressed || v.spiking);
@@ -89,7 +91,8 @@ export function Errors() {
   const [loading, setLoading] = React.useState(false);
   const [filter, setFilter] = React.useState<Filter>("attention");
   const [platform, setPlatform] = React.useState<Platform>("all");
-  const [sort, setSort] = React.useState<Sort>("last_seen");
+  const [sort, setSort] = React.useState<Sort>("urgency");
+  const [urgency, setUrgency] = React.useState<UrgencyFilter>("all");
   const [query, setQuery] = React.useState("");
   const [openId, setOpenId] = React.useState<number | null>(null);
 
@@ -139,8 +142,11 @@ export function Errors() {
   const shown = views
     .filter((v) => (filter === "attention" ? needsLook(v) : v.issue.status === filter))
     .filter((v) => platform === "all" || v.issue.platform === platform)
+    .filter((v) => urgency === "all" || v.urgency?.grade === urgency)
     .filter((v) => !q || `${v.issue.title} ${v.issue.culprit ?? ""} ${v.issue.last_release ?? ""}`.toLowerCase().includes(q))
     .sort((a, b) => {
+      // Urgent first, then Soon, Later, None; newest report first inside a grade.
+      if (sort === "urgency") return urgencyRank(a.urgency?.grade) - urgencyRank(b.urgency?.grade) || b.issue.last_seen.localeCompare(a.issue.last_seen);
       if (sort === "week") return b.last7 - a.last7 || b.issue.last_seen.localeCompare(a.issue.last_seen);
       if (sort === "users") return b.issue.user_count - a.issue.user_count;
       if (sort === "first_seen") return b.issue.first_seen.localeCompare(a.issue.first_seen);
@@ -154,7 +160,12 @@ export function Errors() {
 
   const onChanged = (issue: IssueRow) => {
     setData((d) => (d ? { ...d, views: d.views.map((v) => (v.issue.id === issue.id ? { ...v, issue: { ...v.issue, ...issue } } : v)) } : d));
+    // The urgency grade depends on the status: fetch it again.
+    void load();
   };
+
+  const graded = (g: Urgency) => views.filter((v) => v.urgency?.grade === g).length;
+  const openView = views.find((v) => v.issue.id === openId);
 
   return (
     <div>
@@ -176,7 +187,7 @@ export function Errors() {
           <ConnectionLine data={data} />
           <StatStrip
             stats={[
-              { label: "Unresolved issues", value: n(counts.unresolved), note: `${counts.attention} need a look` },
+              { label: "Unresolved issues", value: n(counts.unresolved), note: `${n(graded("urgent"))} urgent · ${n(graded("soon"))} soon · ${n(graded("later"))} later` },
               { label: "Errors today", value: n(today), note: "since midnight UTC" },
               { label: "Errors in 7 days", value: n(week), note: `${n(crashesWeek)} of them crashes` },
               { label: "New issues in 7 days", value: n(views.filter((v) => v.isNew).length), note: "first seen this week" },
@@ -220,11 +231,18 @@ export function Errors() {
               ]}
             />
             </div>
+            <Select<UrgencyFilter>
+              label="Urgency"
+              value={urgency}
+              onChange={setUrgency}
+              options={[{ value: "all", label: "Any urgency" }, ...URGENCY_ORDER.map((g) => ({ value: g, label: `${URGENCY_LABEL[g]} (${URGENCY_MEANING[g]})` }))]}
+            />
             <Select<Sort>
               label="Sort"
               value={sort}
               onChange={setSort}
               options={[
+                { value: "urgency", label: "Most urgent" },
                 { value: "last_seen", label: "Last seen" },
                 { value: "week", label: "Most errors this week" },
                 { value: "users", label: "Most users" },
@@ -250,8 +268,12 @@ export function Errors() {
                   className="err-row err-focus"
                   style={{ all: "unset", cursor: "pointer", display: "block", padding: "12px 4px", borderBottom: "1px solid var(--line)", boxSizing: "border-box", width: "100%", minWidth: 0 }}
                 >
-                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 3 }}>{flags(v)}</div>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 5 }}>
+                    {v.urgency && <UrgencyBadge grade={v.urgency.grade} />}
+                    {flags(v)}
+                  </div>
                   <div style={{ font: "600 14px/1.35 var(--font-ui)", color: "var(--ink)", overflowWrap: "anywhere" }}>{v.issue.title}</div>
+                  {v.urgency && <div style={{ font: "400 12.5px/1.4 var(--font-ui)", color: "var(--ink-2)", marginTop: 3, overflowWrap: "anywhere" }}>{v.urgency.reason}</div>}
                   <div style={{ font: "400 12.5px var(--font-ui)", color: "var(--ink-3)", marginTop: 3, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{v.issue.culprit ?? PLATFORM_LABEL[v.issue.platform ?? ""] ?? v.issue.platform}</div>
                   <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 8, font: "400 12.5px var(--font-ui)", color: "var(--ink-2)", fontVariantNumeric: "tabular-nums" }}>
                     <Bars values={v.series} highlightLast={v.spiking} width={70} height={18} />
@@ -267,6 +289,7 @@ export function Errors() {
               <table style={{ width: "100%", borderCollapse: "collapse", fontVariantNumeric: "tabular-nums" }}>
                 <thead>
                   <tr>
+                    <th style={thStyle("left")}>Urgency</th>
                     <th style={{ ...thStyle("left"), width: "100%" }}>Issue</th>
                     <th style={thStyle("left")}>14 days</th>
                     <th style={thStyle()}>This week</th>
@@ -283,6 +306,7 @@ export function Errors() {
                       onClick={() => setOpenId(v.issue.id)}
                       style={{ cursor: "pointer", borderBottom: "1px solid var(--line)" }}
                     >
+                      <td style={{ padding: "12px 0 12px 16px", verticalAlign: "top" }}>{v.urgency && <UrgencyBadge grade={v.urgency.grade} />}</td>
                       <td style={{ padding: "12px 16px", maxWidth: 0 }}>
                         <button
                           onClick={(e) => {
@@ -294,6 +318,9 @@ export function Errors() {
                         >
                           {v.issue.title}
                         </button>
+                        {v.urgency && v.urgency.grade !== "none" && (
+                          <div style={{ font: "400 12.5px/1.4 var(--font-ui)", color: "var(--ink-2)", marginTop: 3, overflowWrap: "anywhere" }}>{v.urgency.reason}</div>
+                        )}
                         <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "baseline", marginTop: 3 }}>
                           {flags(v)}
                           <span
@@ -320,14 +347,16 @@ export function Errors() {
 
           <div style={{ height: 16 }} />
           <InfoWell>
-            Only app versions that send to the DAD show up here; older versions still report to sentry.io. Server issues come from the live
+            Urgency: Urgent means fix now (a crash hitting 10+ people in a day or 1% of a version&rsquo;s users, or a server route that keeps
+            failing), Soon means this week (3+ people, spiking, or back after a fix), Later is 1 or 2 people. Only Urgent is emailed. Only app
+            versions that send to the DAD show up here; older versions still report to sentry.io. Server issues come from the live
             dashboard only, never from a preview or a local run. JavaScript stack lines read as real
             file names once that build&rsquo;s source maps are uploaded (scripts/upload-error-sourcemaps.mjs). Samples are kept 60 days.
           </InfoWell>
         </>
       )}
 
-      <IssueDrawer issueId={openId} onClose={() => setOpenId(null)} onChanged={onChanged} />
+      <IssueDrawer issueId={openId} urgency={openView?.urgency ?? null} onClose={() => setOpenId(null)} onChanged={onChanged} />
     </div>
   );
 }

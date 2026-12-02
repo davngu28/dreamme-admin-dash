@@ -7,6 +7,7 @@ import { TraceMap } from "@jridgewell/trace-mapping";
 import { MissingTableError, sbAll, sbGet } from "@/lib/revenue-plan/db";
 import { easternDateOffset } from "@/lib/socialViews";
 import type { MapKey } from "./symbolicate";
+import type { IssueReach } from "./urgency";
 import { symbolicateExceptions } from "./symbolicate";
 import { appVersionOf, userKeyFor, versionKey, type ExceptionValue, type Summary } from "./event";
 import { CRASH_FREE_DAYS, crashFreeByVersion, newestVersion, statusPatch, type CrashDaily, type StatusAction, type TagRow, type UserIssue, type UserIssueLink, type UsersRefresh, type VersionHealth, type VersionUsers, userIssueList } from "./view";
@@ -134,6 +135,20 @@ export async function listIssues(now = new Date()) {
 /** Mixpanel users per version for the crash-free window (also feeds the silence check). */
 export const listVersionUsers = (now = new Date()) =>
   sbGet<VersionUsers[]>("internal", `err_version_users?select=day,version,users,fetched_at&day=gte.${easternDateOffset(CRASH_FREE_DAYS - 1, now)}&order=day.desc`);
+
+/**
+ * People on store phones who hit each issue in the last 24 hours and 7 days
+ * (view err_issue_reach, migration 0133). null before the migration: the
+ * grader then falls back to all-time counts.
+ */
+export async function listIssueReach(): Promise<IssueReach[] | null> {
+  try {
+    return await sbAll<IssueReach>("internal", "err_issue_reach?select=issue_id,users_24h,users_7d&order=issue_id.asc");
+  } catch (e) {
+    if (e instanceof MissingTableError) return null;
+    throw e;
+  }
+}
 
 const USERS_REFRESH_KEY = "version_users_refresh";
 

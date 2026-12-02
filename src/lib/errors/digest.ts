@@ -1,13 +1,14 @@
 /**
- * The weekly errors email: crash-free users per version, the week's biggest
- * issues, what is new, what came back, the server's failures, and whether
- * reporting itself works. Pure text building (tested in
+ * The weekly errors email: crash-free users per version, every open issue
+ * under its urgency grade (Urgent, Soon, Later), the server's failures, and
+ * whether reporting itself works. Pure text building (tested in
  * tests/error-digest.test.ts); /api/cron/error-digest loads the data and
  * sends it through sendOperationalAlert, once per ISO week.
  *
  * Counts are production only (store phones and the DAD's server), like the
  * alerts. Days in the issue series are UTC; crash-free days are Eastern.
  */
+import { URGENCY_LABEL, URGENCY_MEANING } from "./urgency";
 import { isServerIssue, MIN_REPORTING_VERSION, pct, type ErrorHealth, type IssueView, type VersionHealth } from "./view";
 
 const DAY = 86_400_000;
@@ -44,11 +45,6 @@ export function buildErrorDigest(inp: { views: IssueView[]; crashFree: VersionHe
   const fresh = live.filter((v) => within7(v.issue.store_first_seen));
   const back = live.filter((v) => v.issue.status === "unresolved" && within7(v.issue.regressed_at) && week(v) > 0);
   const server = live.filter((v) => isServerIssue(v.issue) && week(v) > 0);
-  const top = live
-    .filter((v) => week(v) > 0)
-    .sort((a, b) => week(b) - week(a) || b.issue.last_seen.localeCompare(a.issue.last_seen))
-    .slice(0, 5);
-
   const reporting = inp.crashFree.filter((v) => v.reporting);
   const lead = reporting.find((v) => v.enough) ?? null;
 
@@ -74,23 +70,25 @@ export function buildErrorDigest(inp: { views: IssueView[]; crashFree: VersionHe
     }
   }
 
-  lines.push("", "BIGGEST ISSUES THIS WEEK");
-  if (!top.length) lines.push("Nothing was reported.");
-  top.forEach((v, k) => {
-    const flags = [v.crash ? "crash" : null, isServerIssue(v.issue) ? "server" : null, v.issue.status === "resolved" ? "resolved" : null].filter(Boolean).join(", ");
-    const users = isServerIssue(v.issue) ? "" : `, ${plural(v.issue.store_users ?? v.issue.user_count, "user")} in all`;
-    lines.push(`${k + 1}. ${clip(v.issue.title, 110)}`, `   ${n(week(v))} this week (${n(before(v))} the week before)${users}${flags ? ` [${flags}]` : ""}`);
-  });
+  // Every open production issue under its urgency grade, most urgent first.
+  // Views that were not graded (older callers) all land under Later.
+  const gradeOf = (v: IssueView) => v.urgency?.grade ?? "later";
+  const open = live.filter((v) => v.issue.status === "unresolved" && !v.testOnly);
+  const SHOWN: Record<"urgent" | "soon" | "later", number> = { urgent: 8, soon: 6, later: 4 };
+  for (const g of ["urgent", "soon", "later"] as const) {
+    const group = open.filter((v) => gradeOf(v) === g).sort((x, y) => week(y) - week(x) || y.issue.last_seen.localeCompare(x.issue.last_seen));
+    lines.push("", `${URGENCY_LABEL[g].toUpperCase()}: ${URGENCY_MEANING[g]} (${n(group.length)})`);
+    if (!group.length) {
+      lines.push(g === "urgent" ? "Nothing urgent." : "None.");
+      continue;
+    }
+    for (const v of group.slice(0, SHOWN[g])) {
+      const flags = [v.crash ? "crash" : null, isServerIssue(v.issue) ? "server" : null, within7(v.issue.store_first_seen) ? "new" : null, back.includes(v) ? "came back" : null].filter(Boolean).join(", ");
+      lines.push(`- ${clip(v.issue.title, 110)}${flags ? ` [${flags}]` : ""}`, `  ${v.urgency ? `${v.urgency.reason}; ` : ""}${n(week(v))} this week (${n(before(v))} the week before)`);
+    }
+    if (group.length > SHOWN[g]) lines.push(`and ${n(group.length - SHOWN[g])} more`);
+  }
 
-  if (fresh.length) {
-    lines.push("", "NEW THIS WEEK");
-    for (const v of fresh.slice(0, 6)) lines.push(`- ${clip(v.issue.title, 110)} (${n(week(v))}${isServerIssue(v.issue) ? ", server" : `, ${plural(v.issue.store_users ?? 0, "user")}`})`);
-    if (fresh.length > 6) lines.push(`and ${fresh.length - 6} more`);
-  }
-  if (back.length) {
-    lines.push("", "CAME BACK");
-    for (const v of back.slice(0, 6)) lines.push(`- ${clip(v.issue.title, 110)} (${n(week(v))} this week)`);
-  }
   if (server.length) {
     lines.push("", "DASHBOARD SERVER", `${plural(server.length, "failing route or cron", "failing routes or crons")}, ${plural(sum(server.map(week)), "failure")} this week:`);
     for (const v of server.slice(0, 6)) lines.push(`- ${v.issue.culprit ?? "unknown route"}: ${clip(v.issue.title, 90)} (${n(week(v))})`);
@@ -118,10 +116,11 @@ export function buildErrorDigest(inp: { views: IssueView[]; crashFree: VersionHe
     );
   }
 
-  lines.push("", `Open the Errors tab: ${inp.dashUrl}/?tab=errors`, "", "Sent by the DreamMe dashboard every Monday. Urgent problems are emailed as they happen; this is the summary.");
+  lines.push("", `Open the Errors tab: ${inp.dashUrl}/?tab=errors`, "", "Sent by the DreamMe dashboard every Monday. Only urgent problems are emailed as they happen; everything else waits for this summary.");
 
-  const subject = lead?.crashFree != null
-    ? `Errors this week: ${pct(lead.crashFree)} crash-free on ${lead.version}, ${plural(fresh.length, "new issue")}`
-    : `Errors this week: ${plural(total, "report")}, ${plural(fresh.length, "new issue")}`;
+  const urgentCount = open.filter((v) => gradeOf(v) === "urgent").length;
+  const soonCount = open.filter((v) => gradeOf(v) === "soon").length;
+  const gradeText = `${n(urgentCount)} urgent, ${n(soonCount)} soon`;
+  const subject = lead?.crashFree != null ? `Errors this week: ${gradeText}, ${pct(lead.crashFree)} crash-free on ${lead.version}` : `Errors this week: ${gradeText}, ${plural(total, "report")}`;
   return { subject, bodyText: lines.join("\n"), weekKey: isoWeekKey(now) };
 }

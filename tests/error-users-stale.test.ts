@@ -69,14 +69,14 @@ describe("errorUrgents: errors:users-stale", () => {
   const health = (h: number, error: string | null = ERR) =>
     computeHealth({ heartbeats: [hb("canary", 0.1), hb("store", 1)], versionUsers: [], daily: [], usersRefresh: { lastAt: hoursAgo(h), error } }, now);
 
-  it("raises one warning that can be emailed, fingerprinted by the last good read", () => {
+  it("raises one warning for the Overview (not emailed: it is not urgent), fingerprinted by the last good read", () => {
     const out = errorUrgents([], health(7), now);
     expect(out).toHaveLength(1);
     expect(out[0]).toMatchObject({ id: "errors:users-stale", level: "warning", fingerprint: hoursAgo(7), title: "User counts per app version are stale" });
     expect(out[0].detail).toContain("Mixpanel was last read 7h ago");
     expect(out[0].detail).toContain("Last error: Mixpanel 403");
     expect(out[0].detail).toContain("Crash-free alerts and the no-reports check are paused");
-    expect(overviewOnly(out[0])).toBe(false);
+    expect(overviewOnly(out[0])).toBe(true);
   });
 
   it("keeps the same fingerprint for the whole outage, so it is emailed once", () => {
