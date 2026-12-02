@@ -219,6 +219,22 @@ export interface ConsumerFeedbackRow {
   platform: string | null;
   reply_email: string | null;
   image_urls: string[] | null;
+  /** which entry point opened the form ("settings", "review_checkin", ...) */
+  source?: string | null;
+  /** small free-form object the app attaches; shape is the app's to change */
+  context?: unknown;
+}
+
+/**
+ * One feedback row by id, for the thread's "Sent from the app" card.
+ * select=* on purpose: `platform`, `source` and `context` were added to the
+ * consumer table over time, and naming a column it lacks would 400.
+ */
+export async function fetchFeedbackById(id: string): Promise<ConsumerFeedbackRow | null> {
+  const rows = await cGet<ConsumerFeedbackRow[]>(
+    `feedback?select=*&id=eq.${encodeURIComponent(id)}&limit=1`,
+  );
+  return rows[0] ?? null;
 }
 
 export async function fetchFeedbackSince(

@@ -10,7 +10,7 @@ import { Button, Chip, useCopy, useToast } from "../ui";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { hueFromName, InitialsAvatar } from "../porcelain";
 import { useIsMobile } from "@/lib/useIsMobile";
-import { isBugReport } from "@/lib/support/bug-report";
+import { bugDetailsReply, canAskForBugDetails, isBugReport } from "@/lib/support/bug-report";
 import {
   inFeatureRequestFolder,
   isFeatureRequest,
@@ -405,6 +405,41 @@ export function ThreadDetail({
           />
         )}
 
+        {/* Saved reply for bug reports: fills the compose box, a person sends it */}
+        {detail && replyTo && canAskForBugDetails(thread) && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 10,
+              flexWrap: "wrap",
+              marginBottom: 20,
+            }}
+          >
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={busy}
+              onClick={() =>
+                fillCompose(
+                  bugDetailsReply(
+                    thread,
+                    detail.messages,
+                    activeDrafts.map((d) => d.body),
+                    detail.feedbackMeta?.platform,
+                  ),
+                )
+              }
+              title="Drops a reply into the compose box asking which screen, what they tapped, their phone and OS version, and a screen recording. Nothing is sent until you press Send."
+            >
+              Insert bug details request
+            </Button>
+            <span style={{ fontSize: 12.5, color: "var(--ink-3)" }}>
+              Asks for the screen, the last tap, phone and OS version, and a recording.
+            </span>
+          </div>
+        )}
+
         {/* Drafts */}
         {activeDrafts.length > 0 && replyTo && (
           <div style={{ marginBottom: 20 }}>
@@ -481,6 +516,7 @@ export function ThreadDetail({
           thread={thread}
           actions={detail?.actions ?? []}
           rcProjectId={detail?.revenueCatProjectId ?? null}
+          feedbackMeta={detail?.feedbackMeta ?? null}
           onInsertTemplate={fillCompose}
           onActionDone={async () => {
             await load();
