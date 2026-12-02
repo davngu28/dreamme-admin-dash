@@ -5,21 +5,27 @@
  *   into the Overview's alerts and its two Pipeline health rows.
  * - runErrorWatch (pg_cron 'err-watch', every 15 min, /api/cron/error-watch):
  *   sends the self-test through the app's own ingest URL, refreshes users per
- *   version from Mixpanel (at most every 3 hours), and emails the alerts that
+ *   version from Mixpanel (at most every 3 hours) and the release canary
+ *   (hourly, ./canary-store.ts), and emails the alerts that
  *   are urgent (emailable in ./view.ts) and haven't been emailed before
  *   (err_alerts_sent).
  *
  * Rules are pure, in ./view.ts (computeHealth, errorUrgents). Migration 0125.
  */
 import { randomUUID } from "node:crypto";
-import { sbGet, sbUpsert } from "@/lib/revenue-plan/db";
+import { MissingTableError, sbGet, sbUpsert } from "@/lib/revenue-plan/db";
 import { mixpanelConfigured, segmentationOn } from "@/lib/vendors/mixpanel";
 import { easternDateOffset } from "@/lib/socialViews";
 import { mailerConfigured, sendOperationalAlert } from "@/lib/support/mailer";
+import { BUG_ALARM_HOURS, BUG_ALARM_MIN, bugAlarmEntries, bugThreadAlarm, type BugAlarmThread } from "@/lib/support/bug-alarm";
+import { fetchFeedbackById } from "@/lib/support/consumer-db";
+import { parseFeedbackContext } from "@/lib/support/feedback-context";
 import type { OpsCheck } from "@/lib/overview";
 import type { UrgentAlert } from "@/lib/overview-alerts";
 import { errorsConfig } from "./ingest";
-import { listCrashFree, listIssueReach, listIssues, listVersionUsers, loadUsersRefresh, saveUsersRefresh } from "./store";
+import { canaryStaleOf, canaryStaleUrgent, canaryUrgents, judgeCanary, type CanaryStale, type CanaryVersion } from "./canary";
+import { listCanary, loadCanaryRefresh, refreshCanary } from "./canary-store";
+import { listCrashFree, listCrashFreePlatforms, listIssueReach, listIssues, listVersionUsers, loadUsersRefresh, saveUsersRefresh } from "./store";
 import { gradeIssues, versionUsersMap } from "./urgency";
 import {
   buildIssueViews,
@@ -31,6 +37,7 @@ import {
   type ErrorHealth,
   type Heartbeat,
   type IssueView,
+  type PlatformCrashFree,
   type VersionHealth,
   type VersionUsers,
 } from "./view";
@@ -40,7 +47,54 @@ export interface ErrorWatch {
   health: ErrorHealth;
   /** Crash-free users per version, newest first (empty before migration 0126). */
   crashFree: VersionHealth[];
+  /** The same per phone platform (empty before migration 0135). */
+  crashFreePlatforms: PlatformCrashFree;
+  /** Release canary rows, and why they are stale when they are. */
+  canary: { versions: CanaryVersion[]; stale: CanaryStale | null };
   alerts: UrgentAlert[];
+}
+
+/** A side input that must not take the whole watch down: log, and carry on without it. */
+async function soft<T>(what: string, fn: () => Promise<T>, fallback: T): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    console.error(`[errors] ${what} failed`, e instanceof Error ? e.message : e);
+    return fallback;
+  }
+}
+
+/** Release canary rows and verdicts (./canary.ts). Shared by the watch and the Errors tab. */
+export async function loadCanary(now = new Date()): Promise<ErrorWatch["canary"]> {
+  const [rows, refresh] = await Promise.all([listCanary(now), loadCanaryRefresh()]);
+  return { versions: judgeCanary(rows, now), stale: canaryStaleOf(refresh, now) };
+}
+
+/**
+ * Threads flagged as bug reports in the last day, for the bug-thread alarm.
+ * Only when there are enough to raise it does it read the in-app form rows
+ * (platform and app version), so the usual run costs one query.
+ */
+export async function loadBugAlarm(now = new Date()): Promise<UrgentAlert | null> {
+  const since = new Date(now.getTime() - BUG_ALARM_HOURS * 3_600_000).toISOString();
+  const threads = await sbGet<(BugAlarmThread & { feedback_id: string | null })[]>(
+    "internal",
+    `support_threads?select=id,created_at,category,triage,counterpart_email,resolved_store,user_context,feedback_id&created_at=gte.${encodeURIComponent(since)}&triage->>bug_report=eq.true&order=created_at.desc&limit=100`,
+  );
+  if (bugAlarmEntries(threads, now).length < BUG_ALARM_MIN) return null;
+  await Promise.all(
+    threads
+      .filter((t) => t.feedback_id)
+      .slice(0, 20)
+      .map(async (t) => {
+        const row = await fetchFeedbackById(t.feedback_id as string).catch(() => null);
+        if (!row) return;
+        t.feedbackPlatform = row.platform ?? null;
+        const v = parseFeedbackContext(row.context)?.v;
+        t.feedbackVersion = typeof v === "string" ? v : null;
+      }),
+  );
+  return bugThreadAlarm(threads, now);
 }
 
 export async function loadErrorWatch(now = new Date()): Promise<ErrorWatch> {
@@ -51,14 +105,34 @@ export async function loadErrorWatch(now = new Date()): Promise<ErrorWatch> {
     loadUsersRefresh(),
     listIssueReach(),
   ]);
-  const crashFree = await listCrashFree(now, versionUsers);
+  const [crashFree, crashFreePlatforms, canary, bugAlarm] = await Promise.all([
+    listCrashFree(now, versionUsers),
+    soft("crash-free by platform", () => listCrashFreePlatforms(now), {} as PlatformCrashFree),
+    soft("release canary", () => loadCanary(now), { versions: [], stale: null } as ErrorWatch["canary"]),
+    soft("bug-thread alarm", () => loadBugAlarm(now), null),
+  ]);
   const health = computeHealth({ heartbeats, versionUsers, daily, usersRefresh }, now);
   // Every issue gets its urgency grade; a stale user count can't give a share of a version's users.
   const views = gradeIssues(buildIssueViews(issues, daily, now), { now, reach, versionUsers: usersRefresh.lastAt && !health.usersStale ? versionUsersMap(crashFree) : undefined });
   // Crash-free alerts need fresh Mixpanel counts; the panel still shows what there is.
   // health.usersStale raises its own alert, so the pause is never silent.
   const judge = usersRefresh.lastAt && !health.usersStale ? crashFree : undefined;
-  return { views, health, crashFree, alerts: errorUrgents(views, health, now, { mailer: mailerConfigured(), crashFree: judge }) };
+  // The canary is judged only on fresh numbers. When it can't read Mixpanel it
+  // says so, unless the users-per-version alert is already saying the same thing.
+  const canaryStale = canaryStaleUrgent(canary.stale, now);
+  const extra: UrgentAlert[] = [
+    ...(canary.stale ? [] : canaryUrgents(canary.versions)),
+    ...(canaryStale && !health.usersStale ? [canaryStale] : []),
+    ...(bugAlarm ? [bugAlarm] : []),
+  ];
+  return {
+    views,
+    health,
+    crashFree,
+    crashFreePlatforms,
+    canary,
+    alerts: errorUrgents(views, health, now, { mailer: mailerConfigured(), crashFree: judge, crashFreePlatforms, extra }),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -160,7 +234,32 @@ export async function refreshVersionUsers(now = new Date()): Promise<{ refreshed
     for (const [day, users] of days) rows.push({ day, version, users, fetched_at });
   }
   await sbUpsert("err_version_users", rows, "day,version");
-  return { refreshed: true, detail: `${rows.length} rows` };
+  const split = await refreshPlatformUsers(from, to, fetched_at);
+  return { refreshed: true, detail: `${rows.length} rows${split ? `, ${split}` : ""}` };
+}
+
+/**
+ * The same counts per phone platform, for crash-free by platform (migration
+ * 0135). Two more Mixpanel queries every 3 hours. Never fails the refresh
+ * above: without it the platform rows are simply missing.
+ */
+async function refreshPlatformUsers(from: string, to: string, fetched_at: string): Promise<string> {
+  try {
+    const rows: { day: string; version: string; platform: string; users: number; fetched_at: string }[] = [];
+    for (const platform of ["ios", "android"]) {
+      const byVersion = await segmentationOn("app_session_started", from, to, 'properties["app_version"]', `properties["platform"] == "${platform}"`);
+      for (const [version, days] of byVersion) {
+        if (!/^\d+\.\d+/.test(version)) continue;
+        for (const [day, users] of days) rows.push({ day, version, platform, users, fetched_at });
+      }
+    }
+    await sbUpsert("err_version_platform_users", rows, "day,version,platform");
+    return `${rows.length} platform rows`;
+  } catch (e) {
+    if (e instanceof MissingTableError) return "";
+    console.error("[errors] users per platform refresh failed", e instanceof Error ? e.message : e);
+    return "platform split failed";
+  }
 }
 
 /**
@@ -183,7 +282,7 @@ export async function emailNewAlerts(alerts: UrgentAlert[], dashUrl: string, dry
   const bodyText = [
     ...fresh.map((a) => `${a.level === "critical" ? "CRITICAL" : "Warning"}: ${a.title}\n${a.detail}`),
     "",
-    `Open the Errors tab: ${dashUrl}/?tab=errors`,
+    fresh.some((a) => a.id === "errors:bug-threads") ? `Open the Support Inbox (Bugs filter): ${dashUrl}/?tab=support\n\nOpen the Errors tab: ${dashUrl}/?tab=errors` : `Open the Errors tab: ${dashUrl}/?tab=errors`,
     "",
     "Sent by the DreamMe dashboard's error watch (every 15 minutes). Only urgent problems are emailed, each one once; everything else is on the Errors tab and in Monday's digest.",
   ].join("\n\n");
@@ -211,9 +310,11 @@ export async function runErrorWatch(origin: string, opts: { dry?: boolean } = {}
   if ("error" in versionUsers) await saveUsersRefresh({ ok: false, error: versionUsers.error });
   else if (versionUsers.refreshed) await saveUsersRefresh({ ok: true });
   else if (versionUsers.detail !== "fresh") await saveUsersRefresh({ ok: false, error: versionUsers.detail });
+  // Release canary: its own hourly Mixpanel read, recorded in err_watch_state by refreshCanary.
+  const canary = await step(() => refreshCanary());
   const now = new Date();
   const watch = await step(() => loadErrorWatch(now));
-  if ("error" in watch) return { ok: false, selfTest, versionUsers, error: watch.error };
+  if ("error" in watch) return { ok: false, selfTest, versionUsers, canary, error: watch.error };
   const email = await step(() => emailNewAlerts(watch.alerts, origin, opts.dry));
-  return { ok: true, selfTest, versionUsers, health: watch.health, alerts: watch.alerts.map((a) => `${a.level}: ${a.title}`), email };
+  return { ok: true, selfTest, versionUsers, canary, health: watch.health, alerts: watch.alerts.map((a) => `${a.level}: ${a.title}`), email };
 }

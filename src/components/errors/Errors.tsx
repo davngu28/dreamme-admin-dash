@@ -14,11 +14,13 @@ import { ErrorBanner, FilterPill, InfoWell, Segmented, StatStrip, StatusPill, th
 import { controlStyle, Select } from "../competitor-ads/parts";
 import { useIsMobile } from "@/lib/useIsMobile";
 import type { IssueRow } from "@/lib/errors/store";
-import type { Connection, IssueView, Urgency, UsersStale, VersionHealth } from "@/lib/errors/view";
+import type { Connection, IssueView, PlatformCrashFree, Urgency, UsersStale, VersionHealth } from "@/lib/errors/view";
+import type { CanaryStale, CanaryVersion } from "@/lib/errors/canary";
 import { URGENCY_LABEL, URGENCY_MEANING, URGENCY_ORDER, urgencyRank } from "@/lib/errors/urgency";
 import { ago, Bars, Flag, n, PLATFORM_LABEL, shortRelease, UrgencyBadge } from "./shared";
 import { IssueDrawer } from "./IssueDrawer";
 import { CrashFree } from "./CrashFree";
+import { ReleaseCanary } from "./ReleaseCanary";
 
 interface Payload {
   now: string;
@@ -28,6 +30,10 @@ interface Payload {
   views: IssueView<IssueRow>[];
   /** Crash-free users per version; empty before migration 0126. */
   crashFree?: VersionHealth[];
+  /** The same per phone platform; empty before migration 0135. */
+  crashFreePlatforms?: PlatformCrashFree;
+  /** Release canary rows; null when they could not be loaded. */
+  canary?: { versions: CanaryVersion[]; stale: CanaryStale | null } | null;
   /** Set when Mixpanel users per version stopped refreshing. */
   usersStale?: UsersStale | null;
 }
@@ -194,7 +200,9 @@ export function Errors() {
             ]}
           />
 
-          <CrashFree versions={data.crashFree ?? []} stale={data.usersStale ?? null} isMobile={isMobile} />
+          <ReleaseCanary versions={data.canary?.versions ?? []} stale={data.canary?.stale ?? null} isMobile={isMobile} />
+
+          <CrashFree versions={data.crashFree ?? []} platforms={data.crashFreePlatforms} stale={data.usersStale ?? null} isMobile={isMobile} />
 
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "20px 0 12px" }}>
             <FilterPill label="Needs a look" count={counts.attention} attention={counts.attention > 0} selected={filter === "attention"} onClick={() => setFilter("attention")} />

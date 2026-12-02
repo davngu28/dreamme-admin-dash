@@ -10,7 +10,7 @@ import type { MapKey } from "./symbolicate";
 import type { IssueReach } from "./urgency";
 import { symbolicateExceptions } from "./symbolicate";
 import { appVersionOf, userKeyFor, versionKey, type ExceptionValue, type Summary } from "./event";
-import { CRASH_FREE_DAYS, crashFreeByVersion, newestVersion, statusPatch, type CrashDaily, type StatusAction, type TagRow, type UserIssue, type UserIssueLink, type UsersRefresh, type VersionHealth, type VersionUsers, userIssueList } from "./view";
+import { CRASH_FREE_DAYS, crashFreeByPlatform, crashFreeByVersion, newestVersion, statusPatch, type CrashDaily, type CrashDailyOs, type PlatformCrashFree, type PlatformUsers, type StatusAction, type TagRow, type UserIssue, type UserIssueLink, type UsersRefresh, type VersionHealth, type VersionUsers, userIssueList } from "./view";
 
 const URL_ = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
 const KEY = (process.env.DM_INTERNAL_SUPABASE_SERVICE_ROLE_KEY ?? process.env.SUPABASE_SERVICE_ROLE_KEY) ?? "";
@@ -167,20 +167,36 @@ export async function loadUsersRefresh(): Promise<UsersRefresh> {
   return { lastAt: newest[0]?.fetched_at ?? null, error: v && v.ok === false && typeof v.error === "string" ? v.error : null };
 }
 
-/** Remember how the last refresh attempt went (the watch calls this; never throws). */
-export async function saveUsersRefresh(result: { ok: boolean; error?: string | null }, now = new Date()): Promise<void> {
+/** How one of the watch's own refreshes last went (err_watch_state, migration 0132). */
+export interface WatchState {
+  ok?: boolean;
+  error?: string | null;
+  at?: string;
+}
+
+/** Read one key of err_watch_state; null when it was never written (or the table is missing). */
+export async function loadWatchState(key: string): Promise<WatchState | null> {
+  const rows = await sbGet<{ value: WatchState }[]>("internal", `err_watch_state?select=value&key=eq.${encodeURIComponent(key)}`).catch(() => []);
+  return rows[0]?.value ?? null;
+}
+
+/** Remember how a refresh attempt went (never throws: it must not break the watch). */
+export async function saveWatchState(key: string, result: { ok: boolean; error?: string | null }, now = new Date()): Promise<void> {
   try {
     const res = await fetch(`${URL_}/rest/v1/err_watch_state?on_conflict=key`, {
       method: "POST",
       headers: { ...headers(), Prefer: "resolution=merge-duplicates,return=minimal" },
-      body: JSON.stringify({ key: USERS_REFRESH_KEY, value: { ok: result.ok, error: result.ok ? null : (result.error ?? "unknown error").slice(0, 400), at: now.toISOString() }, updated_at: now.toISOString() }),
+      body: JSON.stringify({ key, value: { ok: result.ok, error: result.ok ? null : (result.error ?? "unknown error").slice(0, 400), at: now.toISOString() }, updated_at: now.toISOString() }),
       cache: "no-store",
     });
-    if (!res.ok) console.error("[errors] could not save the users refresh state", res.status);
+    if (!res.ok) console.error(`[errors] could not save the ${key} state`, res.status);
   } catch (e) {
-    console.error("[errors] could not save the users refresh state", e instanceof Error ? e.message : e);
+    console.error(`[errors] could not save the ${key} state`, e instanceof Error ? e.message : e);
   }
 }
+
+/** Remember how the last users-per-version refresh went (the watch calls this; never throws). */
+export const saveUsersRefresh = (result: { ok: boolean; error?: string | null }, now = new Date()) => saveWatchState(USERS_REFRESH_KEY, result, now);
 
 /** Crash-free users per version. Empty until migration 0126 is applied. */
 export async function listCrashFree(now = new Date(), versionUsers?: VersionUsers[]): Promise<VersionHealth[]> {
@@ -193,6 +209,26 @@ export async function listCrashFree(now = new Date(), versionUsers?: VersionUser
     return crashFreeByVersion(users, crashed, now);
   } catch (e) {
     if (e instanceof MissingTableError) return [];
+    throw e;
+  }
+}
+
+/**
+ * Crash-free users per version, split by phone platform. Empty before
+ * migration 0135, and for a platform until Mixpanel has been read for it.
+ * Crashes recorded before 0135 carry no OS and are only in the all-platforms
+ * numbers.
+ */
+export async function listCrashFreePlatforms(now = new Date()): Promise<PlatformCrashFree> {
+  const from = easternDateOffset(CRASH_FREE_DAYS - 1, now);
+  try {
+    const [users, crashed] = await Promise.all([
+      sbGet<PlatformUsers[]>("internal", `err_version_platform_users?select=day,version,platform,users,fetched_at&day=gte.${from}&order=day.desc&limit=2000`),
+      sbGet<CrashDailyOs[]>("internal", `err_crash_daily_os?select=day,version,os,users&day=gte.${from}&limit=2000`),
+    ]);
+    return crashFreeByPlatform(users, crashed, now);
+  } catch (e) {
+    if (e instanceof MissingTableError) return {};
     throw e;
   }
 }

@@ -520,6 +520,48 @@ export function crashFreeByVersion(versionUsers: VersionUsers[], crashDaily: Cra
   return out.sort((a, b) => compareVersionsDesc(a.version, b.version));
 }
 
+/** Mixpanel users per Eastern day, app version and phone platform (err_version_platform_users, migration 0135). */
+export interface PlatformUsers {
+  day: string;
+  version: string;
+  platform: string;
+  users: number;
+  fetched_at?: string;
+}
+
+/** People who crashed per Eastern day, app version and phone OS (view err_crash_daily_os, migration 0135). */
+export interface CrashDailyOs {
+  day: string;
+  version: string;
+  os: string;
+  users: number;
+}
+
+export type CrashPlatform = "ios" | "android";
+export const CRASH_PLATFORMS: CrashPlatform[] = ["ios", "android"];
+export const CRASH_PLATFORM_LABEL: Record<CrashPlatform, string> = { ios: "iOS", android: "Android" };
+/** Crash-free rows per platform; a platform is missing until it has user counts. */
+export type PlatformCrashFree = Partial<Record<CrashPlatform, VersionHealth[]>>;
+
+/**
+ * crashFreeByVersion once per phone platform. Before 0135 the tracker did not
+ * record which OS a crash came from, so those crashes are in no platform's
+ * count (they stay in the all-platforms rows).
+ */
+export function crashFreeByPlatform(platformUsers: PlatformUsers[], crashDaily: CrashDailyOs[], now: Date): PlatformCrashFree {
+  const out: PlatformCrashFree = {};
+  for (const p of CRASH_PLATFORMS) {
+    const users = platformUsers.filter((r) => r.platform === p);
+    if (!users.length) continue;
+    out[p] = crashFreeByVersion(
+      users,
+      crashDaily.filter((r) => r.os === p),
+      now,
+    );
+  }
+  return out;
+}
+
 /** "99.4%", rounded down so 99.96% never reads as 100%. */
 export function pct(v: number): string {
   const p = Math.floor(v * 1000 + 1e-6) / 10;
@@ -534,9 +576,15 @@ export function pct(v: number): string {
  *    version before it (and at least half a point worse).
  * Versions below MIN_REPORTING_VERSION report to sentry.io, so they are never
  * a baseline: they would read 100% here.
+ *
+ * With `platform`, the rows are one phone platform's (crashFreeByPlatform) and
+ * the alerts say so. The same floors apply, so a platform with few users (Android
+ * has about 65 a day) is shown but never alerted on.
  */
-export function crashFreeUrgents(health: VersionHealth[]): UrgentAlert[] {
+export function crashFreeUrgents(health: VersionHealth[], platform?: CrashPlatform): UrgentAlert[] {
   const link = { tab: "errors", label: "Errors" };
+  const idFor = (version: string) => (platform ? `errors:crash-free:${platform}:${version}` : `errors:crash-free:${version}`);
+  const name = (version: string) => (platform ? `${CRASH_PLATFORM_LABEL[platform]} ${version}` : version);
   const judged = health
     .filter((v) => v.reporting)
     .map((v) => {
@@ -553,11 +601,11 @@ export function crashFreeUrgents(health: VersionHealth[]): UrgentAlert[] {
     const critical = v.free < CRASH_FREE_CRITICAL && v.crashed >= 10;
     said.add(v.version);
     out.push({
-      id: `errors:crash-free:${v.version}`,
+      id: idFor(v.version),
       fingerprint: critical ? "critical" : "warning",
       level: critical ? "critical" : "warning",
-      title: `Version ${v.version} is crashing: ${pct(v.free)} crash-free`,
-      detail: `${plural(v.crashed, "person", "people")} of ${v.users.toLocaleString("en-US")} on ${v.version} crashed since yesterday. A healthy version stays above ${pct(CRASH_FREE_WARN)}.`,
+      title: `${platform ? name(v.version) : `Version ${v.version}`} is crashing: ${pct(v.free)} crash-free`,
+      detail: `${plural(v.crashed, "person", "people")} of ${v.users.toLocaleString("en-US")} on ${name(v.version)} crashed since yesterday. A healthy version stays above ${pct(CRASH_FREE_WARN)}.`,
       link,
     });
   }
@@ -567,16 +615,27 @@ export function crashFreeUrgents(health: VersionHealth[]): UrgentAlert[] {
     const base = 1 - previous.free;
     if (worse >= 2 * base && worse - base >= 0.005) {
       out.push({
-        id: `errors:crash-free:${newest.version}`,
+        id: idFor(newest.version),
         fingerprint: `worse-than:${previous.version}`,
         level: "warning",
-        title: `Version ${newest.version} crashes more than ${previous.version}`,
+        title: `${platform ? name(newest.version) : `Version ${newest.version}`} crashes more than ${previous.version}`,
         detail: `${pct(newest.free)} crash-free against ${pct(previous.free)} on ${previous.version}, since yesterday (${plural(newest.crashed, "person", "people")} of ${newest.users.toLocaleString("en-US")} crashed).`,
         link,
       });
     }
   }
   return out.slice(0, 2);
+}
+
+/**
+ * Crash-free alerts for every platform and for all platforms together. A
+ * platform's alert replaces the all-platforms one for the same version (it
+ * says the same thing with more detail), so one problem is one alert.
+ */
+export function crashFreeAlerts(all: VersionHealth[], platforms: PlatformCrashFree = {}): UrgentAlert[] {
+  const split = CRASH_PLATFORMS.flatMap((p) => (platforms[p] ? crashFreeUrgents(platforms[p] ?? [], p) : []));
+  const covered = new Set(split.map((a) => a.id.split(":").pop()));
+  return [...split, ...crashFreeUrgents(all).filter((a) => !covered.has(a.id.split(":").pop()))];
 }
 
 /**
@@ -590,7 +649,11 @@ export function crashFreeUrgents(health: VersionHealth[]): UrgentAlert[] {
  *  - silence: store phones should have sent 5+ reports by now and sent none
  *    (critical at 15);
  *  - a new issue seen on a test build on a real phone (ahead of release);
- *  - a version crashing more than it should (crashFreeUrgents);
+ *  - a version crashing more than it should, per platform when the platform
+ *    split is there (crashFreeAlerts);
+ *  - a new version whose users log once and stop (release canary, ./canary.ts),
+ *    or the canary unable to read Mixpanel;
+ *  - several people reporting a bug in a day (support/bug-alarm.ts);
  *  - Mixpanel users per version gone stale (the two checks above that divide
  *    by them are paused, and this says so);
  *  - an issue graded Urgent (./urgency.ts), in place of its other lines.
@@ -600,7 +663,14 @@ export function errorUrgents(
   views: IssueView[],
   health: ErrorHealth,
   now: Date,
-  opts: { mailer?: boolean; crashFree?: VersionHealth[] } = {},
+  opts: {
+    mailer?: boolean;
+    crashFree?: VersionHealth[];
+    /** Crash-free rows per platform (migration 0135); judged only together with crashFree. */
+    crashFreePlatforms?: PlatformCrashFree;
+    /** Built elsewhere and placed with the other release alerts: canary and bug-thread alarm. */
+    extra?: UrgentAlert[];
+  } = {},
 ): UrgentAlert[] {
   const out: UrgentAlert[] = [];
   // The Overview opens tabs by id only; the Errors tab lists new, regressed
@@ -718,7 +788,8 @@ export function errorUrgents(
     });
   }
 
-  if (opts.crashFree) out.push(...crashFreeUrgents(opts.crashFree));
+  if (opts.crashFree) out.push(...crashFreeAlerts(opts.crashFree, opts.crashFreePlatforms));
+  if (opts.extra) out.push(...opts.extra);
 
   const silenceLevel = health.silence?.level;
   if (health.silence && silenceLevel) {
@@ -781,7 +852,9 @@ export function errorUrgents(
  *  - an issue graded Urgent;
  *  - the tracker not accepting reports (self-test failing);
  *  - store phones gone silent, at the critical level;
- *  - a version under the crash-free line (99%).
+ *  - a version under the crash-free line (99%), on all phones or one platform;
+ *  - a new version far below the one before it on the release canary;
+ *  - several people reporting a bug within a day.
  * Everything else (new issues, came back, spiking, server errors that are not
  * urgent, stale user counts, test-build issues) stays on the Overview, the
  * Errors tab and the Monday digest.
@@ -791,6 +864,8 @@ export function emailable(a: Pick<UrgentAlert, "id" | "level" | "fingerprint">):
   if (a.id === "errors:self-test") return true;
   if (a.id === "errors:silent") return a.level === "critical";
   if (a.id.startsWith("errors:crash-free:")) return !a.fingerprint.startsWith("worse-than:");
+  if (a.id.startsWith("errors:canary:")) return true;
+  if (a.id === "errors:bug-threads") return true;
   return false;
 }
 

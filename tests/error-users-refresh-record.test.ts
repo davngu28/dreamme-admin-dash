@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { sbGet, sbUpsert, segmentationOn } = vi.hoisted(() => ({ sbGet: vi.fn(), sbUpsert: vi.fn(), segmentationOn: vi.fn() }));
+const { sbGet, sbUpsert, segmentationOn, jql } = vi.hoisted(() => ({ sbGet: vi.fn(), sbUpsert: vi.fn(), segmentationOn: vi.fn(), jql: vi.fn() }));
 vi.mock("@/lib/revenue-plan/db", () => ({
   sbGet: (...a: unknown[]) => sbGet(...a),
   sbUpsert: (...a: unknown[]) => sbUpsert(...a),
@@ -8,22 +8,26 @@ vi.mock("@/lib/revenue-plan/db", () => ({
   MissingTableError: class MissingTableError extends Error {},
 }));
 vi.mock("@/lib/support/mailer", () => ({ mailerConfigured: () => true, sendOperationalAlert: vi.fn() }));
-vi.mock("@/lib/vendors/mixpanel", () => ({ mixpanelConfigured: () => true, segmentationOn: (...a: unknown[]) => segmentationOn(...a) }));
+vi.mock("@/lib/vendors/mixpanel", () => ({ mixpanelConfigured: () => true, segmentationOn: (...a: unknown[]) => segmentationOn(...a), jql: (...a: unknown[]) => jql(...a) }));
 
 import { runErrorWatch } from "@/lib/errors/watch";
 
 const ERR = 'Mixpanel 403: {"error":"Service account does not have access to this project"}';
 const fetchMock = vi.fn();
-/** What the watch wrote to err_watch_state, newest last. */
-const saved = () =>
+/** Everything the watch wrote to err_watch_state, newest last. */
+const savedAll = () =>
   fetchMock.mock.calls
     .filter(([url]) => String(url).includes("/rest/v1/err_watch_state"))
     .map(([, init]) => JSON.parse(String((init as RequestInit).body)) as { key: string; value: { ok: boolean; error: string | null; at: string } });
+/** The version-users refresh only (the release canary records its own, under canary_refresh). */
+const saved = () => savedAll().filter((r) => r.key === "version_users_refresh");
 
 beforeEach(() => {
   sbGet.mockReset();
   sbUpsert.mockReset();
   segmentationOn.mockReset();
+  jql.mockReset();
+  jql.mockResolvedValue([]);
   fetchMock.mockReset();
   fetchMock.mockImplementation(async () => new Response("{}", { status: 200 }));
   vi.stubGlobal("fetch", fetchMock);
@@ -78,5 +82,16 @@ describe("runErrorWatch records how the Mixpanel refresh went", () => {
     const out = await runErrorWatch("https://dad.test", { dry: true });
     spy.mockRestore();
     expect(out.ok).toBe(true);
+  });
+
+  it("records the release canary's Mixpanel read under its own key, and its failure never fails the watch", async () => {
+    dbWith(new Date(Date.now() - 1 * 3_600_000).toISOString());
+    jql.mockRejectedValue(new Error(ERR));
+    const out = await runErrorWatch("https://dad.test", { dry: true });
+    expect(out.ok).toBe(true);
+    const rows = savedAll().filter((r) => r.key === "canary_refresh");
+    expect(rows).toHaveLength(1);
+    expect(rows[0].value).toMatchObject({ ok: false, error: ERR });
+    expect(saved()).toEqual([]);
   });
 });
