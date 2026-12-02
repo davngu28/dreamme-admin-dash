@@ -77,8 +77,7 @@ export function isBugReport(
 
 /**
  * "Paying" for the urgency floor: a live subscription that is past its free
- * trial, on a real (non-sandbox) account. A Stripe subscription whose card
- * is still being retried is not counted: nothing has been collected.
+ * trial and has collected money, on a real (non-sandbox) account.
  */
 export function isPayingUser(ctx: UserContext | null): boolean {
   if (!ctx || ctx.sandboxOnly) return false;
