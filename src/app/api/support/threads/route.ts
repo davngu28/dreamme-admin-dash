@@ -8,6 +8,8 @@
  *     FEATURE REQUEST whose customer last wrote >24h ago, any status but
  *     ignored. Those threads are left out of every other status view and of
  *     the unread / needs-attention badges (see inFeatureRequestFolder).
+ *   ?status=bugs — open threads (not closed or ignored) tagged BUG, see
+ *     isBugReport. A filter, not a folder: they stay in the other views.
  *   ?q=jane — search counterpart name/email/subject across ALL statuses
  *     (finding a person matters regardless of closed/ignored); overrides
  *     the status filter
@@ -19,6 +21,7 @@ import { NextResponse } from "next/server";
 import { readIngestHealth } from "@/lib/support/health";
 import { checkIngestAuth } from "@/lib/auth-ingest";
 import { spGet, supportDbConfigured } from "@/lib/support/db";
+import { isBugReport } from "@/lib/support/bug-report";
 import {
   inFeatureRequestFolder,
   needsAttention,
@@ -93,6 +96,7 @@ export async function GET(req: Request) {
     if (status === "feature_requests") {
       visible = folder;
     } else {
+      const bugsOnly = status === "bugs";
       const explicit = !!status && STATUSES.has(status);
       const filter = explicit ? `status=eq.${status}` : `status=not.in.(closed,ignored)`;
       const threads = await spGet<SupportThreadRow[]>(
@@ -104,6 +108,7 @@ export async function GET(req: Request) {
       visible = threads.filter(
         (t) =>
           !inFeatureRequestFolder(t, now) &&
+          (!bugsOnly || isBugReport(t)) &&
           (explicit || !t.snoozed_until || new Date(t.snoozed_until).getTime() <= now),
       );
     }

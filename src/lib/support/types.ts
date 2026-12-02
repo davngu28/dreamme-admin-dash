@@ -201,6 +201,15 @@ export interface TriageResult {
    * existed (askedForDiscount falls back to a keyword scan).
    */
   discount_request?: boolean;
+  /**
+   * The user reports something in the app that is broken, frozen, crashing,
+   * not saving or loading, or behaving differently from how it should. Set
+   * by the model, and forced true for in-app feedback filed under the form's
+   * own Bug category. Absent on threads triaged before the flag existed; see
+   * isBugReport (lib/support/bug-report.ts) for the fallback. Anything that
+   * acts on bugs must read this explicit flag, not the fallback.
+   */
+  bug_report?: boolean;
   model?: string;
   error?: string;
   triaged_at?: string;
@@ -286,6 +295,11 @@ export function inFeatureRequestFolder(
 ): boolean {
   if (t.status === "ignored") return false;
   if (!isFeatureRequest(t)) return false;
+  // A thread triage flagged as a bug stays in the inbox even when it also
+  // asks for something new: the auto-move would hide a broken app for good.
+  // Only the explicit flag counts (so no older thread comes back), and a
+  // move by hand still wins.
+  const autoMove = t.triage?.bug_report !== true;
   const since = new Date(t.last_inbound_at ?? t.created_at).getTime();
   if (
     t.feature_request_moved_at &&
@@ -293,12 +307,13 @@ export function inFeatureRequestFolder(
   ) {
     return true;
   }
-  return now - since > FEATURE_REQUEST_FOLDER_AFTER_MS;
+  return autoMove && now - since > FEATURE_REQUEST_FOLDER_AFTER_MS;
 }
 
-/** The Support Inbox list views: a status, the open superset, or the
- *  Feature requests folder. */
-export type InboxView = "open" | ThreadStatus | "feature_requests";
+/** The Support Inbox list views: a status, the open superset, the Feature
+ *  requests folder, or the Bugs filter (open threads tagged BUG; a filter,
+ *  not a folder, so those threads stay in every other view too). */
+export type InboxView = "open" | ThreadStatus | "feature_requests" | "bugs";
 
 /** Shape returned by GET /api/support/threads/[id] */
 export interface ThreadDetailPayload {

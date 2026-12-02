@@ -23,6 +23,7 @@ import {
   type Family,
 } from "./porcelain";
 import { useIsMobile } from "@/lib/useIsMobile";
+import { isBugReport } from "@/lib/support/bug-report";
 import {
   isFeatureRequest,
   needsAttention,
@@ -45,6 +46,7 @@ const FILTERS: { id: Filter; label: string }[] = [
   { id: "new", label: "New" },
   { id: "drafts_ready", label: "Drafts ready" },
   { id: "waiting_user", label: "Waiting" },
+  { id: "bugs", label: "Bugs" },
   { id: "feature_requests", label: "Feature requests" },
   { id: "closed", label: "Closed" },
   { id: "ignored", label: "Ignored" },
@@ -154,6 +156,8 @@ export function SupportInbox({
             c[t.status as Filter] = (c[t.status as Filter] ?? 0) + 1;
           }
           c.feature_requests = featureRequestCount;
+          // Bugs is a filter over the open set, so its count comes for free.
+          c.bugs = threads.filter((t) => isBugReport(t)).length;
           setCounts(c);
         } else if (featureRequestCount !== undefined) {
           // Every non-search load returns the folder size, so its pill stays
@@ -409,7 +413,9 @@ export function SupportInbox({
               >
                 {searching
                   ? `No threads match "${search.trim()}"`
-                  : filter === "feature_requests"
+                  : filter === "bugs"
+                    ? "No open bug reports."
+                    : filter === "feature_requests"
                     ? "No feature requests yet. Tagged threads land here 24h after the customer's last message."
                     : "Nothing here. Inbox zero."}
               </div>
@@ -630,6 +636,11 @@ function ThreadListItem({
           {thread.category && !cat && (
             <CategoryTag family="neutral" size={9.5}>
               {thread.category.toUpperCase()}
+            </CategoryTag>
+          )}
+          {isBugReport(thread) && (
+            <CategoryTag family="danger" size={9.5}>
+              BUG
             </CategoryTag>
           )}
           {isFeatureRequest(thread) && (
