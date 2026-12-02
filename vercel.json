@@ -29,6 +29,7 @@
     { "path": "/api/cron/sync-mixpanel", "schedule": "20 9 * * *" },
     { "path": "/api/cron/daily-brief", "schedule": "0 12 * * *" },
     { "path": "/api/cron/sync-asa", "schedule": "0 11 * * *" },
+    { "path": "/api/cron/asa-weekly", "schedule": "30 13 * * 1" },
     { "path": "/api/cron/sync-aso", "schedule": "15 12 * * *" },
     { "path": "/api/cron/aso-ranks", "schedule": "0 13 * * *" },
     { "path": "/api/cron/aso-ranks-2", "schedule": "0 15 * * *" },

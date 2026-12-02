@@ -8,6 +8,7 @@
  * Order follows what the decision needs: trials and cost per trial first
  * (installs are a means, not the goal), then each campaign's health, the
  * running test's keep/stop read, keywords, and search terms for negatives.
+ * The weekly report (WeeklyReport.tsx) sits on top: last week, proposals.
  */
 
 import * as React from "react";
@@ -19,6 +20,7 @@ import { TrendChart } from "../plan/TrendChart";
 import { int, pct, shortDate, tableCard, tdStyle, usd } from "../plan/format";
 import { ratios, sumRows, windowStart, type Totals, type Warning } from "@/lib/asa/logic";
 import type { AsaPayload } from "@/lib/asa/read";
+import { WeeklyReport } from "./WeeklyReport";
 
 type Win = "7" | "30" | "90";
 type Metric = "spend" | "impressions" | "tap_installs";
@@ -156,6 +158,9 @@ export function AppleAds() {
         </InfoWell>
       )}
 
+      <WeeklyReport />
+
+      <SectionHeader family="neutral" icon="Chart" title="All campaigns" meta={`last ${days} days`} />
       <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 12 }}>
         <Segmented
           size="sm"
