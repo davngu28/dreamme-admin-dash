@@ -172,6 +172,13 @@ describe("release canary replay, Dec 2 2026 (Android 1.6.0 froze after the first
 });
 
 describe("judgeCanary edges", () => {
+  it("orders versions as numbers: 1.5.10 comes after 1.5.9", () => {
+    const base = ["2026-11-25", "2026-11-26", "2026-11-27"].flatMap((d) => [row(d, "ios", "1.5.9", 100, 20), row(d, "ios", "1.5.2", 100, 20)]);
+    const v = find([...base, row("2026-12-02", "ios", "1.5.10", 40, 8)], at(16), "ios", "1.5.10");
+    expect(v.isNew).toBe(true);
+    expect(v.previous?.version).toBe("1.5.9");
+  });
+
   it("calls nothing new on a first run with no history", () => {
     const rows = [row("2026-12-01", "android", "1.6.0", 30, 0), row("2026-12-02", "android", "1.6.0", 30, 0), row("2026-12-02", "android", "1.5.4", 200, 40)];
     const v = find(rows, at(16), "android", "1.6.0");

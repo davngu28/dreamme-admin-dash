@@ -58,16 +58,34 @@ const addDay = (day: string, n: number) => {
 };
 
 /** Per day, platform and version for the last `days` Eastern days ending today. */
+/**
+ * The read runs inside the 15-minute error watch (120 s limit) ahead of the
+ * urgent emails, so it may never hang: past this it gives up, the failure is
+ * recorded, and the next run tries again.
+ */
+export const CANARY_TIMEOUT_MS = 40_000;
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`Mixpanel JQL gave no answer in ${Math.round(ms / 1000)} s`)), ms);
+  });
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
+}
+
 export async function fetchCanaryDays(days: number, now = new Date()): Promise<CanaryDaily[]> {
   const window = easternWindow(days, now);
   // JQL dates are UTC: one day past the last Eastern day covers its evening.
-  const rows = await jql<CanaryUserRow>(SCRIPT, {
-    from: window[0],
-    to: addDay(window[window.length - 1], 1),
-    events: [...LOG_EVENTS, SESSION_EVENT],
-    meal: MEAL_EVENT,
-    session: SESSION_EVENT,
-  });
+  const rows = await withTimeout(
+    jql<CanaryUserRow>(SCRIPT, {
+      from: window[0],
+      to: addDay(window[window.length - 1], 1),
+      events: [...LOG_EVENTS, SESSION_EVENT],
+      meal: MEAL_EVENT,
+      session: SESSION_EVENT,
+    }),
+    CANARY_TIMEOUT_MS,
+  );
   return aggregateCanary(rows, window, now.toISOString());
 }
 

@@ -94,4 +94,20 @@ describe("runErrorWatch records how the Mixpanel refresh went", () => {
     expect(rows[0].value).toMatchObject({ ok: false, error: ERR });
     expect(saved()).toEqual([]);
   });
+
+  it("gives up on a Mixpanel read that hangs, so the urgent emails still go out", async () => {
+    vi.useFakeTimers();
+    try {
+      dbWith(new Date(Date.now() - 1 * 3_600_000).toISOString());
+      jql.mockImplementation(() => new Promise(() => undefined));
+      const run = runErrorWatch("https://dad.test", { dry: true });
+      await vi.advanceTimersByTimeAsync(41_000);
+      const out = await run;
+      expect(out.ok).toBe(true);
+      expect(out.canary).toEqual({ error: "Mixpanel JQL gave no answer in 40 s" });
+      expect(savedAll().filter((r) => r.key === "canary_refresh")[0].value.error).toContain("gave no answer in 40 s");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
