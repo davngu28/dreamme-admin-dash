@@ -165,7 +165,7 @@ function subscribedNow(ctx: UserContext | null): "yes" | "maybe" | "no" {
   return ctx.subscriptions.some((s) => s.isActive && s.autoRenew !== false) ? "yes" : "no";
 }
 
-function firstName(
+export function firstName(
   thread: Pick<SupportThreadRow, "counterpart_name" | "user_context">,
   messages: MessageLike[],
   draftBodies: string[] = [],

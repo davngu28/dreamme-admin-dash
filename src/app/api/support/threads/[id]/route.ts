@@ -17,6 +17,23 @@ import {
   patchThread,
   supportDbConfigured,
 } from "@/lib/support/db";
+import { consumerDbConfigured, fetchFeedbackById } from "@/lib/support/consumer-db";
+import { parseFeedbackContext, type FeedbackMeta } from "@/lib/support/feedback-context";
+
+/**
+ * What the in-app form sent with this thread's feedback. Best effort: the
+ * consumer project being unreachable must never break opening a thread.
+ */
+async function feedbackMetaFor(feedbackId: string | null): Promise<FeedbackMeta | null> {
+  if (!feedbackId || !consumerDbConfigured()) return null;
+  const row = await fetchFeedbackById(feedbackId).catch(() => null);
+  if (!row) return null;
+  return {
+    source: typeof row.source === "string" && row.source.trim() ? row.source.trim() : null,
+    platform: typeof row.platform === "string" && row.platform.trim() ? row.platform.trim() : null,
+    context: parseFeedbackContext(row.context),
+  };
+}
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -54,7 +71,7 @@ export async function GET(
     if (!thread) {
       return NextResponse.json({ ok: false, error: "not found" }, { status: 404 });
     }
-    const [messages, drafts, actions, offerCodes, redemptions] = await Promise.all([
+    const [messages, drafts, actions, offerCodes, redemptions, feedbackMeta] = await Promise.all([
       getThreadMessages(id),
       getThreadDrafts(id),
       // User-scoped: a repeat emailer must not get refunded twice.
@@ -63,6 +80,7 @@ export async function GET(
       getThreadOfferCodes(id).catch(() => []),
       // Best effort too: the code card just shows no status without it.
       getOfferRedemptions().catch(() => null),
+      feedbackMetaFor(thread.feedback_id),
     ]);
     if (thread.unread) {
       await patchThread(id, { unread: false }).catch(() => {});
@@ -83,6 +101,7 @@ export async function GET(
             offerCodes.filter((c) => redemptions[c.code]).map((c) => [c.code, redemptions[c.code]]),
           )
         : null,
+      feedbackMeta,
     });
   } catch (e) {
     return NextResponse.json(

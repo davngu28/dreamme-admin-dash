@@ -9,7 +9,7 @@
  * example) must key on the explicit `triage.bug_report === true`, never on
  * the keyword fallback. Pure, no server-only imports — unit-tested.
  */
-import { inboundText, type MessageLike } from "./offer-codes";
+import { firstName, inboundText, type MessageLike } from "./offer-codes";
 import type { SupportThreadRow, TriageResult, UserContext } from "./types";
 
 /**
@@ -99,4 +99,86 @@ export function bugUrgencyFloor(
   ctx: UserContext | null,
 ): TriageResult["urgency"] {
   return bug && urgency === "low" && isPayingUser(ctx) ? "normal" : urgency;
+}
+
+// ---------------------------------------------------------------------------
+// Saved reply: ask a bug reporter for the details we need
+
+const SIGNOFF = "Dan, co-founder of DreamMe";
+
+/**
+ * Whether to offer the "ask for bug details" reply. Only on the model's or
+ * the user's own explicit bug flag (never the keyword fallback), and never on
+ * a refund or cancel thread: about 1 billing email in 22 picked up the flag in
+ * the 2026-12-02 dry run, and someone asking for their money back must not be
+ * answered with a request for a screen recording.
+ */
+export function canAskForBugDetails(
+  t: Pick<SupportThreadRow, "category" | "triage">,
+): boolean {
+  if (!t.triage || t.triage.is_spam) return false;
+  if (t.triage.bug_report !== true) return false;
+  const billing = (c: string | null | undefined) =>
+    c === "refund_request" || c === "cancel_trial";
+  return !billing(t.category) && !billing(t.triage.classification);
+}
+
+export type BugReplyPlatform = "ios" | "android" | null;
+
+/** Which phone family they are on, from the store they pay through or the form. */
+export function bugReplyPlatform(
+  t: Pick<SupportThreadRow, "resolved_store" | "user_context">,
+  feedbackPlatform?: string | null,
+): BugReplyPlatform {
+  const p = (feedbackPlatform ?? "").toLowerCase();
+  if (p === "ios" || p === "android") return p;
+  const subs = t.user_context?.subscriptions ?? [];
+  const live = subs.find((s) => s.isActive) ?? subs[0];
+  const store = live?.store ?? t.resolved_store;
+  if (store === "APP_STORE") return "ios";
+  if (store === "PLAY_STORE") return "android";
+  return null;
+}
+
+/**
+ * The reply a person sends (it is dropped into the compose box, never sent
+ * on its own) asking for what we lacked on the 2026-12-02 freeze reports:
+ * the screen, the last tap, the phone and OS version, and a recording.
+ * Dan's support voice as cleanDraft enforces it: "Hi <Name>!", no em or en
+ * dashes, no markdown, an exclamation mark but never on the apology, signed
+ * "Dan, co-founder of DreamMe". It promises no fix and no timeline.
+ */
+export function bugDetailsReply(
+  thread: Pick<SupportThreadRow, "counterpart_name" | "user_context" | "resolved_store"> &
+    Partial<Pick<SupportThreadRow, "source">>,
+  messages: MessageLike[] = [],
+  draftBodies: string[] = [],
+  feedbackPlatform?: string | null,
+): string {
+  const name = firstName(thread, messages, draftBodies);
+  const platform = bugReplyPlatform(thread, feedbackPlatform);
+  const phone =
+    platform === "ios"
+      ? "Which iPhone you have and its iOS version (for example iPhone 14, iOS 18.1)"
+      : platform === "android"
+        ? "Which phone you have and its Android version (for example Pixel 8, Android 15)"
+        : "Which phone you have and its software version (for example iPhone 14, iOS 18.1)";
+  return [
+    `Hi ${name ?? "there"}!`,
+    "I'm so sorry about this. That is not how DreamMe should behave, and I want to track it down for you. Could you tell me a little more?",
+    [
+      "1. Which screen it happens on",
+      "2. What you tapped or entered just before it happened",
+      `3. ${phone}`,
+    ].join("\n"),
+    "If you're able to take a short screen recording of it happening, that would help more than anything, and you can just reply here with it.",
+    // Someone who wrote in through the form has just used it: don't send them back.
+    thread.source === "feedback"
+      ? null
+      : "You can also send the details from inside the app under Settings > Feedback, whichever is easier, since that reaches us with your account attached.",
+    "Thanks so much for flagging this and for bearing with us! We're a super small team & it really helps.",
+    SIGNOFF,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 }

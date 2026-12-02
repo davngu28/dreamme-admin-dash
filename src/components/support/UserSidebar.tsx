@@ -43,6 +43,7 @@ import {
   type ActionLock,
 } from "@/lib/support/action-effects";
 import { revenueCatCustomerUrl } from "@/lib/support/revenuecat-link";
+import { feedbackContextRows, type FeedbackMeta } from "@/lib/support/feedback-context";
 import { UserErrors } from "../errors/UserErrors";
 
 const APPLE_CANCEL_TEMPLATE = `Hi there! Thanks so much for reaching out.
@@ -96,6 +97,7 @@ export function UserSidebar({
   thread,
   actions,
   rcProjectId,
+  feedbackMeta,
   onInsertTemplate,
   onActionDone,
 }: {
@@ -103,6 +105,8 @@ export function UserSidebar({
   actions: SupportActionRow[];
   /** REVENUECAT_PROJECT_ID from the detail payload; null when unconfigured */
   rcProjectId: string | null;
+  /** what the in-app form sent with the feedback; null for email threads */
+  feedbackMeta?: FeedbackMeta | null;
   onInsertTemplate: (text: string) => void;
   onActionDone: () => void;
 }) {
@@ -118,6 +122,7 @@ export function UserSidebar({
   // that reply for confirmed Apple users AND for senders we couldn't match
   // anywhere (usually Hide My Email).
   const relayStatus = appleRelayStatus(thread.counterpart_email, ctx);
+  const sentFromApp = feedbackContextRows(feedbackMeta);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -197,6 +202,32 @@ export function UserSidebar({
         <Card title="Subscription">
           <div style={{ fontSize: 13, color: "var(--ink-3)" }}>
             No subscriptions on record for this account.
+          </div>
+        </Card>
+      )}
+
+      {/* What the in-app feedback form attached (entry point, device, version). */}
+      {sentFromApp.length > 0 && (
+        <Card title="Sent from the app" glyph="InfoCircle" glyphFamily="neutral">
+          <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 13 }}>
+            {sentFromApp.map((r, i) => (
+              <div
+                key={i}
+                style={{ display: "flex", justifyContent: "space-between", gap: 10 }}
+              >
+                <span style={{ color: "var(--ink-3)", flex: "none" }}>{r.label}</span>
+                <span
+                  style={{
+                    color: "var(--ink)",
+                    textAlign: "right",
+                    minWidth: 0,
+                    overflowWrap: "anywhere",
+                  }}
+                >
+                  {r.value}
+                </span>
+              </div>
+            ))}
           </div>
         </Card>
       )}

@@ -3,6 +3,7 @@
  * client components. Keep this file free of server-only imports.
  */
 
+import type { FeedbackMeta } from "./feedback-context";
 import type { OfferCodeRow } from "./offer-codes";
 import type { OfferRedemption } from "./offer-redemptions";
 
@@ -330,4 +331,10 @@ export interface ThreadDetailPayload {
   offerCodes?: OfferCodeRow[];
   /** Redemption status of those codes, by code; null when the lookup failed */
   offerRedemptions?: Record<string, OfferRedemption> | null;
+  /**
+   * In-app feedback threads only: where the form was opened and what the app
+   * attached. Read live from the consumer feedback row; null when the thread
+   * is email, the row is gone or the lookup failed.
+   */
+  feedbackMeta?: FeedbackMeta | null;
 }
