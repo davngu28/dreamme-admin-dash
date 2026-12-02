@@ -136,6 +136,7 @@ function ReportBody({ r }: { r: Report }) {
           {r.paid.trials > 0
             ? `Of ${int(r.paid.trials)} trials old enough to have paid (${range(r.paid.from, r.paid.to)}), ${int(r.paid.paid)} paid (${pct(r.paid.rate)})${r.paid.cost_per_paid != null ? `, ${usd(r.paid.cost_per_paid)} of spend per paying user` : ""}.`
             : `No trials from ${range(r.paid.from, r.paid.to)} are old enough to show who paid yet.`}
+          {r.measured_since ? ` Apple Ads trials are tracked from ${shortDate(r.measured_since)}, so spend before then is left out of every cost per trial.` : ""}
         </div>
 
         <div style={{ font: "650 14px var(--font-ui)", color: "var(--ink)", margin: "20px 0 10px" }}>Proposed changes</div>

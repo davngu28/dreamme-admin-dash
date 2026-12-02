@@ -83,6 +83,8 @@ export interface Proposal {
 }
 export interface WeeklyReport {
   version: 1;
+  /** First Apple Ads trial seen in RevenueCat; trial-judged windows never start before it. */
+  measured_since: string | null;
   week_start: string;
   week_end: string;
   generated_at: string;
@@ -175,6 +177,8 @@ export function buildWeeklyReport(input: {
   keywords: KeywordInfo[];
   searchTerms: SearchTermInfo[];
   trials: TrialRow[];
+  /** First day an Apple Ads trial was ever attributed (New York day), or null if none yet. */
+  measuredSince: string | null;
 }): WeeklyReport {
   const { weekStart, weekEnd } = input;
   const from28 = addDays(weekEnd, -(LOOKBACK_DAYS - 1));
@@ -189,15 +193,24 @@ export function buildWeeklyReport(input: {
   const dailyIn = (from: string, to: string, f: (d: AsaDailyRow) => boolean = () => true) =>
     input.daily.filter((d) => inRange(d.day, from, to) && f(d));
 
-  const week = block(dailyIn(weekStart, weekEnd), trialsIn(weekStart, weekEnd));
-  const prev = block(dailyIn(prevStart, prevEnd), trialsIn(prevStart, prevEnd));
+  // Before the first attributed trial, spend bought trials we can't see, so
+  // every window judged on trials starts no earlier than that day.
+  const since = input.measuredSince;
+  const clamp = (from: string) => (since && since > from ? since : from);
+  const blockIn = (from: string, to: string, f: (d: { campaign_id: number | null }) => boolean = () => true): Block => {
+    const a = clamp(from);
+    if (a > to) return block([], 0);
+    return block(dailyIn(a, to, f), trialsIn(a, to, f));
+  };
+  const week = blockIn(weekStart, weekEnd);
+  const prev = blockIn(prevStart, prevEnd);
 
   // Paid: only trials old enough to have renewed.
   const paidTo = addDays(weekEnd, -PAID_MATURE_DAYS);
-  const paidFrom = addDays(paidTo, -(PAID_WINDOW_DAYS - 1));
+  const paidFrom = clamp(addDays(paidTo, -(PAID_WINDOW_DAYS - 1)));
   const matured = input.trials.filter((t) => inRange(t.day, paidFrom, paidTo));
   const paidN = matured.filter((t) => t.paid).length;
-  const paidSpend = sumRows(dailyIn(paidFrom, paidTo)).spend;
+  const paidSpend = paidFrom > paidTo ? 0 : sumRows(dailyIn(paidFrom, paidTo)).spend;
 
   const proposals: Proposal[] = [];
 
@@ -208,7 +221,7 @@ export function buildWeeklyReport(input: {
     const role = campaignRole(c.name);
     const mine = (d: { campaign_id: number | null }) => d.campaign_id === c.campaign_id;
     const wk = block(dailyIn(weekStart, weekEnd, mine), trialsIn(weekStart, weekEnd, mine));
-    const l28 = block(dailyIn(from28, weekEnd, mine), trialsIn(from28, weekEnd, mine));
+    const l28 = blockIn(from28, weekEnd, mine);
     const cap = c.daily_budget ?? 0;
     const capped = cap > 0 ? dailyIn(last7From, weekEnd, mine).filter((d) => d.spend >= 0.95 * cap).length : 0;
     const reasons = c.serving_reasons ?? [];
@@ -243,9 +256,10 @@ export function buildWeeklyReport(input: {
   for (const k of input.keywords) {
     const camp = campaigns.find((c) => c.campaign_id === k.campaign_id);
     if (!camp || camp.status === "off" || camp.status === "ended" || k.status !== "ACTIVE") continue;
-    const rows = input.keywordDaily.filter((d) => d.keyword_id === k.keyword_id && inRange(d.day, from28, weekEnd));
+    const kFrom = clamp(from28);
+    const rows = input.keywordDaily.filter((d) => d.keyword_id === k.keyword_id && inRange(d.day, kFrom, weekEnd));
     const kw = k.keyword.trim().toLowerCase();
-    const trials = trialsIn(from28, weekEnd, (t) => t.campaign_id === k.campaign_id && (t.keyword ?? "").trim().toLowerCase() === kw);
+    const trials = trialsIn(kFrom, weekEnd, (t) => t.campaign_id === k.campaign_id && (t.keyword ?? "").trim().toLowerCase() === kw);
     const b = block(rows, trials);
     const status = lineStatus(b, camp.keep, camp.stop);
     keywordLines.push({
@@ -259,7 +273,8 @@ export function buildWeeklyReport(input: {
         action: "Pause this keyword",
         reason: b.trials === 0 ? `${money(b.spend)} and ${b.taps} taps in 28 days, no trials.` : `${money(b.cost_per_trial!)} a trial.`,
       });
-    } else if (status === "working" && b.trials >= 3 && b.cost_per_trial! <= camp.keep / 2 && bid > 0) {
+    } else if (status === "working" && camp.role !== "brand" && b.trials >= 3 && b.cost_per_trial! <= camp.keep / 2 && bid > 0) {
+      // Not on brand: most brand searchers come anyway, so a higher bid buys little.
       proposals.push({
         scope: "keyword", target: k.keyword, campaign: camp.name, tone: "success",
         action: `Raise the bid from $${bid.toFixed(2)} to $${(bid * 1.15).toFixed(2)}`,
@@ -269,7 +284,8 @@ export function buildWeeklyReport(input: {
   }
   // Hardly-shown keywords: one grouped note per campaign, not a pause.
   for (const c of campaigns) {
-    if (c.status === "off" || c.status === "ended") continue;
+    // Brand terms are searched rarely; a higher bid already failed to show "dreamme" (Nov 29).
+    if (c.status === "off" || c.status === "ended" || c.role === "brand") continue;
     const quiet = keywordLines.filter((k) => k.campaign_id === c.campaign_id && k.status === "not_serving");
     if (quiet.length === 0) continue;
     const list = quiet.slice(0, 6).map((k) => `"${k.keyword}"`).join(", ") + (quiet.length > 6 ? ` and ${quiet.length - 6} more` : "");
@@ -288,7 +304,8 @@ export function buildWeeklyReport(input: {
     if (s.tap_installs >= 2 && !exact.has(`${s.campaign_id}|${term}`)) {
       proposals.push({
         scope: "search_term", target: term, campaign: nameOf(s.campaign_id), tone: "success",
-        action: "Add as an exact keyword", reason: `${s.tap_installs} installs from ${s.taps} taps on a broad match.`,
+        action: "Add as an exact keyword",
+        reason: `${s.tap_installs} installs from ${s.taps} taps, matched through ${s.keyword ? `"${s.keyword}"` : "Search Match"}.`,
       });
     } else if (s.spend >= 5 && s.tap_installs === 0) {
       proposals.push({
@@ -319,6 +336,7 @@ export function buildWeeklyReport(input: {
 
   return {
     version: 1,
+    measured_since: since,
     week_start: weekStart,
     week_end: weekEnd,
     generated_at: input.generatedAt,

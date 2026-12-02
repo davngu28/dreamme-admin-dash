@@ -54,7 +54,26 @@ describe("weekly report: build", () => {
   const base = {
     weekStart, weekEnd, today: "2026-12-02", generatedAt: "2026-12-02T13:30:00Z", tests: [],
     keywordDaily: [] as AsaKeywordDailyRow[], keywords: [] as KeywordInfo[], searchTerms: [],
+    measuredSince: null as string | null,
   };
+
+  it("never judges trials on spend from before the first attributed trial", () => {
+    const daily = days(weekEnd, 80, (d) => day(d, 1, 4, 30));
+    const r = buildWeeklyReport({ ...base, measuredSince: "2026-11-18", campaigns: [camp()], daily, trials: [] });
+    expect(r.measured_since).toBe("2026-11-18");
+    expect(r.campaigns[0].last28.spend).toBe(48); // Nov 18-29
+    expect(r.prev_week.spend).toBe(20); // Nov 18-22, not Nov 16-22
+    expect(r.paid.from).toBe("2026-11-18");
+    expect(r.paid.spend).toBe(12); // Nov 18-20
+  });
+
+  it("proposes no bid changes on the brand lane", () => {
+    const keywords: KeywordInfo[] = [{ keyword_id: 7, campaign_id: 1, keyword: "dreamme", match_type: "EXACT", status: "ACTIVE", bid: 2 }];
+    const kd = days(weekEnd, 28, (d) => day(d, 1, 1, 50)).map((r): AsaKeywordDailyRow => ({ ...r, keyword_id: 7, ad_group_id: 1, keyword: "dreamme", match_type: "EXACT", bid: 2 }));
+    const trials = Array.from({ length: 20 }, (_, i): TrialRow => ({ day: addDays(weekEnd, -i), campaign_id: 1, keyword: "dreamme", paid: false }));
+    const r = buildWeeklyReport({ ...base, keywords, keywordDaily: kd, campaigns: [camp()], daily: days(weekEnd, 28, (d) => day(d, 1, 1, 50)), trials });
+    expect(r.proposals.some((p) => p.scope === "keyword" && /bid/i.test(p.action))).toBe(false);
+  });
 
   it("counts the week, the week before and paid only on matured trials", () => {
     const daily = days(weekEnd, 35, (d) => day(d, 1, 2, 30));

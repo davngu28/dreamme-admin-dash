@@ -29,16 +29,20 @@ export async function computeWeeklyReport(opts: { weekStart?: string; now?: Date
   // Earliest day any part of the report needs: the 56-day paid window that ends 9 days before the week ends.
   const from = [addDays(wk.start, -7), addDays(wk.end, -(LOOKBACK_DAYS - 1)), addDays(wk.end, -(PAID_MATURE_DAYS + PAID_WINDOW_DAYS))].sort()[0];
 
-  const [campaigns, tests, daily, kwDaily, keywords, terms, outcomes] = await Promise.all([
+  const [campaigns, tests, daily, kwDaily, keywords, terms, outcomes, first] = await Promise.all([
     spGet<AsaCampaignRow[]>("asa_campaigns?select=*&order=campaign_id"),
     spGet<AsaTest[]>("asa_tests?select=*"),
     spGet<AsaDailyRow[]>(`asa_campaign_daily?select=day,campaign_id,impressions,taps,tap_installs,view_installs,spend&day=gte.${from}&day=lte.${wk.end}&order=day`),
-    spGet<AsaKeywordDailyRow[]>(`asa_keyword_daily?select=day,keyword_id,campaign_id,ad_group_id,keyword,match_type,bid,impressions,taps,tap_installs,view_installs,spend&day=gte.${addDays(wk.end, -(LOOKBACK_DAYS - 1))}&day=lte.${wk.end}&order=day`),
+    spGet<AsaKeywordDailyRow[]>(`asa_keyword_daily?select=day,keyword_id,campaign_id,ad_group_id,keyword,match_type,bid,impressions,taps,tap_installs,view_installs,spend&day=gte.${addDays(wk.end, -(LOOKBACK_DAYS - 1))}&day=lte.${wk.end}&impressions=gt.0&order=day`),
     spGet<KeywordInfo[]>("asa_keywords?select=keyword_id,campaign_id,keyword,match_type,status,bid&deleted=eq.false"),
     spGet<(SearchTermInfo & { window_end: string })[]>("asa_search_terms?select=campaign_id,keyword,search_term,impressions,taps,tap_installs,spend,window_end&order=spend.desc&limit=500"),
     // A day of slack on each side; trials are re-bucketed to New York days below.
     spGet<OutcomeRow[]>(`asa_trial_outcomes?select=event_at,app_user_id,asa_campaign,asa_keyword,paid&event_at=gte.${addDays(from, -1)}T00:00:00Z&event_at=lt.${addDays(wk.end, 2)}T00:00:00Z&order=event_at`),
+    spGet<{ event_at: string }[]>("asa_trial_outcomes?select=event_at&order=event_at.asc&limit=1"),
   ]);
+  // PostgREST returns at most 1,000 rows; a capped keyword fetch would make keywords look unshown.
+  // Zero-impression rows are skipped above (they add nothing), which keeps this far below the cap.
+  if (kwDaily.length >= 1000) throw new Error(`asa_keyword_daily returned ${kwDaily.length} rows and may be capped; page the fetch`);
 
   const campaignsN = num(campaigns, ["campaign_id", "daily_budget"]);
   const seen = new Set<string>();
@@ -62,6 +66,7 @@ export async function computeWeeklyReport(opts: { weekStart?: string; now?: Date
     keywords: num(keywords, ["keyword_id", "campaign_id", "bid"]),
     searchTerms: num(terms, ["campaign_id", "impressions", "taps", "tap_installs", "spend"]),
     trials,
+    measuredSince: first[0] ? orgToday(new Date(first[0].event_at)) : null,
   });
 }
 
