@@ -235,6 +235,14 @@ describe("bugDetailsReply", () => {
     expect(text).toContain("Settings > Feedback");
   });
 
+  it("does not send someone who used the in-app form back to the in-app form", () => {
+    const text = bugDetailsReply({ ...thread, source: "feedback" });
+    expect(text).not.toContain("Settings > Feedback");
+    expect(text).toContain("screen recording");
+    expect(cleanDraft(text)).toBe(text);
+    expect(bugDetailsReply({ ...thread, source: "email" })).toContain("Settings > Feedback");
+  });
+
   it("names the right phone family when it is known", () => {
     expect(bugDetailsReply({ ...thread, resolved_store: "APP_STORE" })).toContain(
       "Which iPhone you have and its iOS version",

@@ -149,7 +149,8 @@ export function bugReplyPlatform(
  * "Dan, co-founder of DreamMe". It promises no fix and no timeline.
  */
 export function bugDetailsReply(
-  thread: Pick<SupportThreadRow, "counterpart_name" | "user_context" | "resolved_store">,
+  thread: Pick<SupportThreadRow, "counterpart_name" | "user_context" | "resolved_store"> &
+    Partial<Pick<SupportThreadRow, "source">>,
   messages: MessageLike[] = [],
   draftBodies: string[] = [],
   feedbackPlatform?: string | null,
@@ -171,8 +172,13 @@ export function bugDetailsReply(
       `3. ${phone}`,
     ].join("\n"),
     "If you're able to take a short screen recording of it happening, that would help more than anything, and you can just reply here with it.",
-    "You can also send the details from inside the app under Settings > Feedback, whichever is easier, since that reaches us with your account attached.",
+    // Someone who wrote in through the form has just used it: don't send them back.
+    thread.source === "feedback"
+      ? null
+      : "You can also send the details from inside the app under Settings > Feedback, whichever is easier, since that reaches us with your account attached.",
     "Thanks so much for flagging this and for bearing with us! We're a super small team & it really helps.",
     SIGNOFF,
-  ].join("\n\n");
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 }

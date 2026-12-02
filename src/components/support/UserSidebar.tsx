@@ -210,9 +210,9 @@ export function UserSidebar({
       {sentFromApp.length > 0 && (
         <Card title="Sent from the app" glyph="InfoCircle" glyphFamily="neutral">
           <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 13 }}>
-            {sentFromApp.map((r) => (
+            {sentFromApp.map((r, i) => (
               <div
-                key={r.label}
+                key={i}
                 style={{ display: "flex", justifyContent: "space-between", gap: 10 }}
               >
                 <span style={{ color: "var(--ink-3)", flex: "none" }}>{r.label}</span>
