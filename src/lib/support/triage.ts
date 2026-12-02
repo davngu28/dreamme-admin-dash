@@ -11,6 +11,7 @@
 import { callClaude, firstJson, anthropicConfigured } from "@/lib/anthropic";
 import { messageText } from "./email-text";
 import { isStripeRetrying, stripeStatusOf } from "./action-effects";
+import { bugUrgencyFloor, feedbackCategoryOf } from "./bug-report";
 import type {
   SubscriptionInfo,
   SupportMessageRow,
@@ -287,6 +288,16 @@ Mention it, in one or two plain sentences, whenever it actually helps this perso
 - they cancelled or are cancelling and seem to want to keep using the app.
 Do NOT mention it to someone who is already subscribed and using the app, in a pure refund or billing-dispute reply where it would read as a dodge, or when it has nothing to do with their message. Never claim the free version includes any particular feature, and never present it as a substitute for doing what they asked (if Dan is handling a cancel or deletion, still say so).`;
 
+/**
+ * What counts as a bug report. Exported for unit tests; the acknowledgement
+ * planned for bug threads will key on this flag, so it has to be strict
+ * about what is NOT a bug.
+ */
+export const BUG_REPORT_GUIDANCE = `"bug_report" is true when the user reports that something in the DreamMe app is broken or not behaving the way it should: it freezes, crashes, gets stuck, is suddenly very slow to open or load, shows an error or a blank screen, will not load or open, does not save or loses what they entered, a value they changed will not change, a button or screen does nothing or is covered or cut off, a notification or reminder does not arrive, a streak, total or other number shown is wrong, their data, history or account contents have gone missing, sign-in or restoring a purchase fails inside the app, or the app does something different from what it says it does.
+"bug_report" describes what the conversation is ABOUT, not whether it is still open: if the user reported a malfunction anywhere in the conversation it stays true after Dan has replied, worked around it or fixed it, and when the latest message is only a thank-you or a follow-up. It is also true when the same message asks for a refund, a cancellation or something new.
+It is false when nothing in the app is malfunctioning: a how-to question ("how do I change my shot day?"), any billing ask (being charged, charged the wrong amount, charged during or after a trial or an offer, a refund that has not arrived, or not knowing how to cancel are billing, never bugs), a paywall or subscription screen doing its job, a complaint about price, content, the number of steps or other design choices, general praise or dislike, and medical questions. "It doesn't work for me" meaning the product did not suit them is false. "The app won't let me ..." about something DreamMe simply does not offer (a second medication, an integration, an option that does not exist) is feature_request, not bug_report; it is a bug only when the thing exists and fails.
+It can be true alongside any classification, and together with feature_request when one message does both (reports a broken thing and asks for a new one).`;
+
 export async function triageThread(params: {
   subject: string | null;
   fromEmail: string | null;
@@ -299,6 +310,7 @@ export async function triageThread(params: {
   userContext: UserContext | null;
 }): Promise<{ triage: TriageResult; drafts: string[] }> {
   const internal = isInternalSender(params.fromEmail);
+  const feedbackCategory = feedbackCategoryOf(params.source, params.subject);
 
   if (isDeniedSender(params.fromEmail, params.subject)) {
     return {
@@ -352,15 +364,17 @@ This is the target voice, match this energy:
 "Hi Jo! Great news, I've gone ahead and cancelled your trial, so you won't be charged on July 31. Thanks so much for giving DreamMe a try, and if you ever fancy jumping back in you are always welcome!"
 
 Output STRICTLY JSON:
-{"is_spam": boolean, "classification": "refund_request"|"cancel_trial"|"question"|"feedback"|"other", "urgency": "low"|"normal"|"high", "feature_request": boolean, "discount_request": boolean, "summary": string, "drafts": [string, string]}
+{"is_spam": boolean, "classification": "refund_request"|"cancel_trial"|"question"|"feedback"|"other", "urgency": "low"|"normal"|"high", "feature_request": boolean, "discount_request": boolean, "bug_report": boolean, "summary": string, "drafts": [string, string]}
 "summary" is one line for Dan's queue. If is_spam is true (vendor pitch, newsletter, automated notification, obvious bot), set drafts to [].
 "feature_request" is true when the user asks for, or their problem clearly points to, something DreamMe could build or change in the app: a new feature, setting, option, integration or piece of content (e.g. "let me edit my shot day", "add a dark mode", "support my medication"). It is false for pure billing, cancel or refund asks, bug reports about something that should already work, and how-to questions where nothing is missing. It can be true alongside any classification.
+${BUG_REPORT_GUIDANCE}
 "discount_request" is true when the user asks for a discount, a cheaper or more affordable plan, a promo/coupon/offer code, or loyalty/retention pricing, or says the price is the reason they would cancel or not subscribe. It is false for refund asks and for questions about what they were charged. Never invent a discount or code in the drafts: Dan sends codes himself with a button.
 IMPORTANT: an email whose body quotes our own billing/trial notification ("Your DreamMe free trial ends…", from billing@dreamme.life) is a REAL customer replying to that notification, never spam — even a one-line "please cancel my subscription" above the quote. Those emails invite replies ("a real person will help").`;
 
   const user = `SOURCE: ${params.source === "feedback" ? "in-app feedback form" : "email to help@dreamme.life"}
 FROM: ${params.fromName ?? ""} <${params.fromEmail ?? "unknown"}>
-SUBJECT: ${params.subject ?? "(none)"}
+SUBJECT: ${params.subject ?? "(none)"}${feedbackCategory ? `
+CATEGORY THE USER PICKED IN THE FORM: ${feedbackCategory}` : ""}
 
 ACCOUNT CONTEXT:
 ${describeUser(params.userContext)}
@@ -379,6 +393,7 @@ Classify and draft two replies now.`;
     urgency?: unknown;
     feature_request?: unknown;
     discount_request?: unknown;
+    bug_report?: unknown;
     summary?: unknown;
     drafts?: unknown;
   };
@@ -415,6 +430,11 @@ Classify and draft two replies now.`;
       ? parsed.urgency
       : "normal";
   const isSpam = parsed.is_spam === true;
+  // The user's own "Bug" pick in the in-app form is not the model's to
+  // overrule. Other form categories prove nothing either way (people file
+  // bugs under "general"), so the model decides those.
+  const bugReport =
+    !isSpam && (feedbackCategory === "bug_report" || parsed.bug_report === true);
   const drafts = isSpam
     ? []
     : (Array.isArray(parsed.drafts) ? parsed.drafts : [])
@@ -426,7 +446,7 @@ Classify and draft two replies now.`;
     triage: {
       is_spam: isSpam,
       classification,
-      urgency,
+      urgency: bugUrgencyFloor(urgency, bugReport, params.userContext),
       summary:
         typeof parsed.summary === "string" && parsed.summary.trim()
           ? parsed.summary.trim()
@@ -434,6 +454,7 @@ Classify and draft two replies now.`;
       internal,
       feature_request: !isSpam && parsed.feature_request === true,
       discount_request: !isSpam && parsed.discount_request === true,
+      bug_report: bugReport,
       model: MODEL,
       triaged_at: new Date().toISOString(),
     },

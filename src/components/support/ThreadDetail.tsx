@@ -10,6 +10,7 @@ import { Button, Chip, useCopy, useToast } from "../ui";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { hueFromName, InitialsAvatar } from "../porcelain";
 import { useIsMobile } from "@/lib/useIsMobile";
+import { isBugReport } from "@/lib/support/bug-report";
 import {
   inFeatureRequestFolder,
   isFeatureRequest,
@@ -222,6 +223,7 @@ export function ThreadDetail({
             <Chip>{thread.status.replace("_", " ")}</Chip>
             {thread.urgency === "high" && <Chip tone="danger">urgent</Chip>}
             {needsAttention(thread) && <Chip tone="danger">needs attention!</Chip>}
+            {isBugReport(thread, detail?.messages) && <Chip tone="danger">bug</Chip>}
             {isFeatureRequest(thread) && <Chip tone="accent">feature request</Chip>}
           </div>
           <div

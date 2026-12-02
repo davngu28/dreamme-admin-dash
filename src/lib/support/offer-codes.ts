@@ -98,10 +98,10 @@ export interface OfferCodeCounts {
   free: number;
 }
 
-type MessageLike = Pick<SupportMessageRow, "direction" | "body_text" | "body_html">;
+export type MessageLike = Pick<SupportMessageRow, "direction" | "body_text" | "body_html">;
 
 /** What the customer wrote, with our quoted replies cut off. */
-function inboundText(messages: MessageLike[]): string {
+export function inboundText(messages: MessageLike[]): string {
   return messages
     .filter((m) => m.direction === "inbound")
     .map((m) => {
