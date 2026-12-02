@@ -1,6 +1,8 @@
 "use client";
 
 import * as React from "react";
+import type { Urgency } from "@/lib/errors/view";
+import { URGENCY_LABEL, URGENCY_MEANING } from "@/lib/errors/urgency";
 
 export const ago = (iso: string | null | undefined, now = Date.now()) => {
   if (!iso) return "never";
@@ -64,6 +66,28 @@ export function Bars({ values, height = 22, width = 84, highlightLast, fluid, la
         );
       })}
     </svg>
+  );
+}
+
+const URGENCY_STYLE: Record<Urgency, React.CSSProperties> = {
+  urgent: { background: "var(--danger)", color: "var(--on-solid)" },
+  soon: { background: "var(--warning-soft)", color: "var(--warning-text)" },
+  later: { background: "var(--neutral-soft)", color: "var(--neutral-text)" },
+  none: { background: "transparent", color: "var(--ink-3)", boxShadow: "inset 0 0 0 1px var(--line-2)" },
+};
+
+/**
+ * The urgency grade of an issue. The one filled label in the list on purpose:
+ * it is what Dan scans for, and "Urgent" is the only solid one.
+ */
+export function UrgencyBadge({ grade, title }: { grade: Urgency; title?: string }) {
+  return (
+    <span
+      title={title ?? `${URGENCY_LABEL[grade]}: ${URGENCY_MEANING[grade]}`}
+      style={{ display: "inline-block", font: "650 11.5px/1 var(--font-ui)", padding: "5px 9px", borderRadius: 999, whiteSpace: "nowrap", ...URGENCY_STYLE[grade] }}
+    >
+      {URGENCY_LABEL[grade]}
+    </span>
   );
 }
 

@@ -5,11 +5,22 @@
 import type { UrgentAlert } from "@/lib/overview-alerts";
 import { easternWindow } from "@/lib/socialViews";
 
+/** How urgent an issue is (graded in ./urgency.ts). Only "urgent" ever emails. */
+export type Urgency = "urgent" | "soon" | "later" | "none";
+
+export interface UrgencyGrade {
+  grade: Urgency;
+  /** One line saying why, e.g. "12 people crashed in 24h, 1.4% of 1.6.0 users". */
+  reason: string;
+}
+
 export interface IssueLike {
   id: number;
   title: string;
   culprit: string | null;
   platform: string | null;
+  /** The newest release that reported it; its version gives "share of that version's users". */
+  last_release?: string | null;
   status: "unresolved" | "resolved" | "ignored";
   /** "regression", "snooze ended", or who changed it by hand. */
   status_changed_by?: string | null;
@@ -68,6 +79,8 @@ export interface IssueView<T extends IssueLike = IssueLike> {
   testOnly: boolean;
   /** Seen on a test build on a real phone (not a simulator) today or yesterday. */
   onTestPhone: boolean;
+  /** Set by gradeIssues (./urgency.ts); missing when the views were not graded. */
+  urgency?: UrgencyGrade;
 }
 
 /** A crash ended the app; handled=false from a native mechanism, or a fatal JS error. */
@@ -579,7 +592,9 @@ export function crashFreeUrgents(health: VersionHealth[]): UrgentAlert[] {
  *  - a new issue seen on a test build on a real phone (ahead of release);
  *  - a version crashing more than it should (crashFreeUrgents);
  *  - Mixpanel users per version gone stale (the two checks above that divide
- *    by them are paused, and this says so).
+ *    by them are paused, and this says so);
+ *  - an issue graded Urgent (./urgency.ts), in place of its other lines.
+ * Only some of these are emailed: see emailable().
  */
 export function errorUrgents(
   views: IssueView[],
@@ -621,9 +636,30 @@ export function errorUrgents(
     });
   }
 
+  // Issues graded Urgent: the only issue alerts that are emailed. One alert per
+  // issue, in place of its new / came back / spiking lines.
+  const isUrgent = (v: IssueView) => v.urgency?.grade === "urgent";
+  for (const v of appFirst(live.filter(isUrgent)).slice(0, 5)) {
+    const kind = isServerIssue(v.issue) ? "server error" : v.crash ? "crash" : "error";
+    const reason = v.urgency?.reason ?? "";
+    out.push({
+      id: `errors:urgent:${v.issue.id}`,
+      // Emailed once; again only after it was resolved and came back.
+      fingerprint: `urgent|${v.issue.regressed_at ?? ""}`,
+      level: "critical",
+      title: `Urgent ${kind}: ${v.issue.title.slice(0, 90)}`,
+      detail: `${reason.charAt(0).toUpperCase()}${reason.slice(1)}.${isServerIssue(v.issue) && v.issue.culprit ? ` Route: ${v.issue.culprit}.` : ""}`,
+      link,
+    });
+  }
+
   // A server issue has no users and each one is a failing route or cron, so one event is enough.
   const fresh = live.filter(
-    (v) => within(storeFirst(v), DAY) && v.issue.status === "unresolved" && (storeUsers(v) >= 3 || storeEvents(v) >= 10 || (isServerIssue(v.issue) && storeEvents(v) >= 1)),
+    (v) =>
+      !isUrgent(v) &&
+      within(storeFirst(v), DAY) &&
+      v.issue.status === "unresolved" &&
+      (storeUsers(v) >= 3 || storeEvents(v) >= 10 || (isServerIssue(v.issue) && storeEvents(v) >= 1)),
   );
   // App and server issues are capped separately, worst app issue first: three
   // failing crons must not use up the slots a new app crash needs.
@@ -655,6 +691,7 @@ export function errorUrgents(
 
   const cameBack = live.filter(
     (v) =>
+      !isUrgent(v) &&
       within(v.issue.regressed_at, DAY) &&
       v.issue.status === "unresolved" &&
       (legacy(v) || Date.parse(v.issue.store_last_seen ?? "1970-01-01") >= Date.parse(v.issue.regressed_at ?? "")),
@@ -670,7 +707,7 @@ export function errorUrgents(
     });
   }
 
-  for (const v of appFirst(live.filter((v) => v.storeSpiking)).slice(0, 3)) {
+  for (const v of appFirst(live.filter((v) => v.storeSpiking && !isUrgent(v))).slice(0, 3)) {
     out.push({
       id: `errors:spike:${v.issue.id}`,
       fingerprint: dayKey(now.getTime()),
@@ -739,8 +776,26 @@ export function errorUrgents(
   return out;
 }
 
+/**
+ * Which alerts email Dan: only what is actually urgent (his rule, Dec 2 2026).
+ *  - an issue graded Urgent;
+ *  - the tracker not accepting reports (self-test failing);
+ *  - store phones gone silent, at the critical level;
+ *  - a version under the crash-free line (99%).
+ * Everything else (new issues, came back, spiking, server errors that are not
+ * urgent, stale user counts, test-build issues) stays on the Overview, the
+ * Errors tab and the Monday digest.
+ */
+export function emailable(a: Pick<UrgentAlert, "id" | "level" | "fingerprint">): boolean {
+  if (a.id.startsWith("errors:urgent:")) return true;
+  if (a.id === "errors:self-test") return true;
+  if (a.id === "errors:silent") return a.level === "critical";
+  if (a.id.startsWith("errors:crash-free:")) return !a.fingerprint.startsWith("worse-than:");
+  return false;
+}
+
 /** Alerts that only show on the Overview and are never emailed. */
-export const overviewOnly = (a: Pick<UrgentAlert, "id">) => a.id.startsWith("errors:prerelease:");
+export const overviewOnly = (a: Pick<UrgentAlert, "id" | "level" | "fingerprint">) => !emailable(a);
 
 function relAgo(now: Date, iso: string): string {
   const h = (now.getTime() - Date.parse(iso)) / 3_600_000;

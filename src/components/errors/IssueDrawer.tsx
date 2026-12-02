@@ -14,10 +14,11 @@ import { controlStyle } from "../competitor-ads/parts";
 import type { DailyRow, EventRow, IssueRow } from "@/lib/errors/store";
 import type { ExceptionValue, Frame } from "@/lib/errors/event";
 import { isBundleFrame } from "@/lib/errors/frames";
-import { statusNote, type StatusAction, type TagRow } from "@/lib/errors/view";
+import { statusNote, type StatusAction, type TagRow, type UrgencyGrade } from "@/lib/errors/view";
+import { URGENCY_MEANING } from "@/lib/errors/urgency";
 import { IssueActions } from "./IssueActions";
 import { TagBars } from "./TagBars";
-import { ago, Bars, Flag, n, PLATFORM_LABEL, shortRelease, when } from "./shared";
+import { ago, Bars, Flag, n, PLATFORM_LABEL, shortRelease, UrgencyBadge, when } from "./shared";
 
 interface Detail {
   issue: IssueRow;
@@ -119,7 +120,18 @@ function summaryText(d: Detail) {
     .join("\n");
 }
 
-export function IssueDrawer({ issueId, onClose, onChanged }: { issueId: number | null; onClose: () => void; onChanged: (i: IssueRow) => void }) {
+export function IssueDrawer({
+  issueId,
+  urgency,
+  onClose,
+  onChanged,
+}: {
+  issueId: number | null;
+  /** The issue's grade from the list (null while the list is loading). */
+  urgency?: UrgencyGrade | null;
+  onClose: () => void;
+  onChanged: (i: IssueRow) => void;
+}) {
   const [d, setD] = React.useState<Detail | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [eventId, setEventId] = React.useState<string | null>(null);
@@ -226,6 +238,14 @@ export function IssueDrawer({ issueId, onClose, onChanged }: { issueId: number |
             </div>
             <h2 style={{ font: "650 20px/1.3 var(--font-display)", color: "var(--ink)", margin: 0, overflowWrap: "anywhere" }}>{issue.title}</h2>
             {issue.culprit && <div style={{ font: "400 13px var(--font-mono)", color: "var(--ink-3)", marginTop: 6, overflowWrap: "anywhere" }}>{issue.culprit}</div>}
+            {urgency && (
+              <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginTop: 14 }}>
+                <UrgencyBadge grade={urgency.grade} />
+                <span style={{ font: "400 13px/1.45 var(--font-ui)", color: "var(--ink-2)", minWidth: 0, overflowWrap: "anywhere" }}>
+                  {URGENCY_MEANING[urgency.grade].charAt(0).toUpperCase() + URGENCY_MEANING[urgency.grade].slice(1)}: {urgency.reason}
+                </span>
+              </div>
+            )}
 
             <IssueActions issue={issue} newestVersion={d.newestVersion ?? null} busy={busy} onAction={(a) => void setStatus(a)}>
               <Button size="sm" variant="ghost" icon={<Icons.Copy />} onClick={() => copy(summaryText(d))}>

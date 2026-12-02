@@ -72,7 +72,7 @@ Simulator and dev-build events used to make the tab say "Receiving", which hid a
 - **Self-test:** every 15 minutes `/api/cron/error-watch` posts one event to `/api/<project>/envelope/` with the app's public key (the same URL and key the app uses) and checks `err_heartbeat` recorded it. The canary stops in `err_ingest` and never becomes an issue. Failing for 40+ minutes is a critical alert. It can't catch the whole DAD being down (the watch runs inside it); `/api/health` plus an outside checker covers that (below).
 - **Silence:** Mixpanel `app_session_started` users per `app_version` (every 3 h into `err_version_users`) tell how many people run a reporting build (1.6.0+). Expected reports = users x 0.01 a day (Sentry's Oct-Nov rate, rounded down) over the time since the last store report (max 48 h). 5+ expected and none came = warning, 15+ = critical.
 - **Alerts** (`errorUrgents` in `src/lib/errors/view.ts`) count store phones only: new issue (3+ store users or 10+ events in 24 h), came back, spiking, silence, self-test. A new issue seen on a test build on a real phone shows on the Overview as "New in a test build" and is never emailed.
-- **Email:** each new alert (id + fingerprint, `err_alerts_sent`) is emailed once to dan@ via `sendOperationalAlert` ("[dash] Errors: ..."). A failed send isn't recorded, so the next run retries.
+- **Email:** only urgent alerts are emailed (see "Urgency grades" below), each once (id + fingerprint, `err_alerts_sent`), to dan@ via `sendOperationalAlert` ("[dash] Errors: ..."). A failed send isn't recorded, so the next run retries. Until 2026-12-02 every alert was emailed.
 - **Overview:** the alerts join "Needs attention"; Pipeline health gets "Error tracker self-test" and "App error reports" rows (with yesterday's store reports and users on 1.6.0+). Those rows never raise the generic "isn't running" alert.
 - **Errors tab:** issues never seen on a store phone are labelled "Test builds only". The tab's own "Receiving" line still counts every source.
 - **Schedule:** pg_cron `err-watch` (`*/15 * * * *`) calls `err_watch_tick()`, which reuses the `capi_trial_engaged_url` / `_secret` Vault secrets with the route name swapped. `GET /api/cron/error-watch?dry=1` (cron secret) runs everything but the email.
@@ -118,7 +118,7 @@ Sentry's "release health" needs sessions, and the app keeps them off on purpose 
 - **Throttle (per server instance):** the same failure once a minute, 20 reports a minute in all. The tracker's own routes (`/api/errors*`, the envelope, `error-watch`, `error-digest`, `/api/health`) never report, so a failing tracker can't report into itself.
 - **Alert slots:** new app issues and new server issues are capped separately (three each, the worst app issue first), and app issues go first among "came back" and "spiking", so several failing crons can't crowd out an app crash.
 - **First day after this ships:** a cron that already answers 5xx in production today (a missing key, a vendor that is down) becomes a "New server error", once per cron, in one email per 15-minute run. That is the point, but expect a few. Resolve or "Ignore for good" each.
-- **Counts as production.** Server events add to the issue's `store_events` / `store_first_seen` / `store_last_seen` (read `store_*` as "production"), so the same alerts cover them. A new server issue alerts after one event (no users to count); an app issue still needs 3 users or 10 events.
+- **Counts as production.** Server events add to the issue's `store_events` / `store_first_seen` / `store_last_seen` (read `store_*` as "production"), so the same alerts cover them. A new server issue shows on the Overview after one event (no users to count); an app issue still needs 3 users or 10 events. Neither is emailed unless it grades Urgent.
 - **Errors tab:** a "Server" filter, the culprit is the route, Users shows a dash. "Resolve in next version" and "until N more users" are not offered.
 - **Not covered:** a cron that answers 200 with `{ ok: false }`, a function that is killed at its time limit, and Supabase edge functions (follow-up).
 
@@ -186,3 +186,29 @@ Crash-free users and the "no reports from store phones" check both divide by Mix
   - the Monday digest has a "User counts: STALE" line.
 - **The real error is kept.** `refreshVersionUsers` already threw Mixpanel's own text ("Mixpanel 403: ..."), but it only went into the cron's JSON answer. The watch now writes each attempt's outcome to `err_watch_state` (key `version_users_refresh`, value `{ ok, error, at }`); a later success clears the error. Before migration 0132 the warning still works, without the error text.
 - **Fixing the cause is not in the code:** the service account (`MIXPANEL_SERVICE_ACCOUNT_USER`) needs query/read access to the Mixpanel project again. Once a refresh succeeds the alert clears by itself on the next 15-minute run.
+
+### Urgency grades, and email only when it is urgent (0133)
+
+Dan, 2026-12-02: "please only email for me if it's actually urgent and add a grade of urgency to each of the errors so i know what needs taking care of urgently". The night before, five failing crons had each sent a "New server error" email, and he had said of a one-user crash: "we cant fix all these errors for just one or two people".
+
+Every issue gets one grade and a one-line reason (`src/lib/errors/urgency.ts`, pure, thresholds in `URGENT` and `SOON`):
+
+| Grade | Means | An app issue gets it when | A server issue gets it when |
+|---|---|---|---|
+| **Urgent** | fix now | a crash hit 10+ people in 24 hours, or 1%+ of that version's daily users (at least 3 people, and the version has 100+ people a day). An error that is not a crash needs 50+ people in 24 hours, or 5% of the version with 10+ | a route users or money depend on failed 3+ times since yesterday and is still failing (last failure within 2 hours); or any route failed 12+ times since yesterday, is still failing, and has been for 6+ hours |
+| **Soon** | this week | 3+ people in 7 days, or spiking, or it came back after a resolve | 3+ failures in 7 days, or spiking, or it came back |
+| **Later** | roadmap | 1 or 2 people in 7 days, or nobody lately | 1 or 2 failures in 7 days |
+| **None** | nothing to do | test builds only, resolved, ignored or snoozed | a preview or local run |
+
+- **"People" are recent, store phones only.** `err_issues.store_users` is everyone who ever hit an issue, so migration 0133 adds the view `err_issue_reach` (people whose last hit was in the last 24 hours / 7 days, from `err_issue_users.last_seen`). Before the migration the grader falls back to the all-time count while the issue is still happening, and the reason says "so far" instead of "in 24h".
+- **Share of a version** = people in 24 hours over Mixpanel's people a day on the issue's newest version. It is left out when the version has under 100 people a day (8 people on 1.6.0 must not make 1 crash "12%") and while user counts are stale.
+- **Routes users or money depend on** (`CRITICAL_SERVER_ROUTES`): the trial emails and pings crons, the ad signal senders (`capi-*`, `attr-*`, `drain-tiktok-events`), `support-poll`, `sync-revenuecat`, `/api/attr/*`, `/api/support/*`, and the public `/l` and `/i` pages. Everything else is the dashboard's own bookkeeping.
+- **Where it shows:** an Urgency column on the Errors tab (the one filled badge in the list, Urgent solid red), the reason under the title, sorted Urgent first by default, an "Any urgency" filter, the counts in the first stat tile, the badge and reason at the top of the drawer, and the Monday digest (issues grouped Urgent / Soon / Later, each with its reason).
+- **What emails** (`emailable` in `view.ts`), each once:
+  - an issue graded Urgent (alert `errors:urgent:<id>`, in place of its new / came back / spiking lines; it emails at the moment the grade reaches Urgent, and again only if it is resolved and comes back);
+  - the tracker not accepting reports (self-test failing);
+  - store phones gone silent at the critical level;
+  - a version under 99% crash-free.
+- **What no longer emails:** new issues, came back, spiking, server errors that are not Urgent, the stale-user-counts warning, a version that is only "worse than the one before". They stay on the Overview, the Errors tab and in the digest.
+- **The DAD itself being down** can't be emailed from inside the DAD; that is the outside uptime monitor's job.
+- A status change in the drawer reloads the list, because the grade depends on the status.

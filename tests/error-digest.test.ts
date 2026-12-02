@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildErrorDigest, isoWeekKey } from "@/lib/errors/digest";
+import { gradeIssues } from "@/lib/errors/urgency";
 import { buildIssueViews, crashFreeByVersion, type DailyLike, type ErrorHealth, type IssueLike } from "@/lib/errors/view";
 
 // Monday Dec 7 2026, 14:05 UTC.
@@ -50,8 +51,16 @@ describe("buildErrorDigest", () => {
     issue(4, { title: "Error: came back", regressed_at: hoursAgo(20) }),
     issue(5, { title: "Error: ignored one", status: "ignored" }),
     issue(6, { title: "Error: only on test builds", store_events: 0, store_users: 0, store_first_seen: null, store_last_seen: null }),
+    issue(7, { title: "Error: one person", store_users: 1, user_count: 1 }),
   ];
-  const daily = [...rows(1, "store", 127, 80), ...rows(2, "store", 61, 0), ...rows(3, "server", 9, 0), ...rows(4, "store", 12, 0), ...rows(5, "store", 300, 300), ...rows(6, "prerelease", 40, 0)];
+  // People per issue lately: 1 is a crash hitting 14 people today; 2 hit 44 this week; 4 came back for 2; 7 is one person.
+  const reach = [
+    { issue_id: 1, users_24h: 14, users_7d: 60 },
+    { issue_id: 2, users_24h: 4, users_7d: 44 },
+    { issue_id: 4, users_24h: 1, users_7d: 2 },
+    { issue_id: 7, users_24h: 0, users_7d: 1 },
+  ];
+  const daily = [...rows(1, "store", 127, 80), ...rows(2, "store", 61, 0), ...rows(3, "server", 9, 0), ...rows(4, "store", 12, 0), ...rows(5, "store", 300, 300), ...rows(6, "prerelease", 40, 0), ...rows(7, "store", 1, 0)];
   const crashFree = crashFreeByVersion(
     [
       { day: "2026-12-06", version: "1.6.1", users: 820 },
@@ -66,15 +75,15 @@ describe("buildErrorDigest", () => {
     ],
     now,
   );
-  const d = buildErrorDigest({ views: buildIssueViews(issues, daily, now), crashFree, health, now, dashUrl: "https://dad.test" });
+  const d = buildErrorDigest({ views: gradeIssues(buildIssueViews(issues, daily, now), { now, reach }), crashFree, health, now, dashUrl: "https://dad.test" });
 
-  it("leads the subject with the newest judged version's crash-free rate", () => {
-    expect(d.subject).toBe("Errors this week: 98.3% crash-free on 1.6.1, 2 new issues");
+  it("leads the subject with what is urgent, then the newest judged version's crash-free rate", () => {
+    expect(d.subject).toBe("Errors this week: 1 urgent, 3 soon, 98.3% crash-free on 1.6.1");
     expect(d.weekKey).toBe("2026-W50");
   });
 
   it("counts production only: ignored and test-build issues stay out", () => {
-    expect(d.bodyText).toContain("209 error reports from store phones and the server in the last 7 days (80 the week before). 2 new issues, 1 came back.");
+    expect(d.bodyText).toContain("210 error reports from store phones and the server in the last 7 days (80 the week before). 2 new issues, 1 came back.");
     expect(d.bodyText).not.toContain("ignored one");
     expect(d.bodyText).not.toContain("only on test builds");
   });
@@ -85,18 +94,21 @@ describe("buildErrorDigest", () => {
     expect(d.bodyText).not.toMatch(/^1\.5\.9:/m);
   });
 
-  it("ranks the week's biggest issues with last week beside them", () => {
-    const i1 = d.bodyText.indexOf("1. TypeError: Cannot read property 'dose' of undefined");
-    const i2 = d.bodyText.indexOf("2. EXC_BAD_ACCESS: KERN_INVALID_ADDRESS");
-    expect(i1).toBeGreaterThan(0);
-    expect(i2).toBeGreaterThan(i1);
-    expect(d.bodyText).toContain("   127 this week (80 the week before), 85 users in all [crash]");
-    expect(d.bodyText).toContain("   9 this week (0 the week before) [server]");
+  it("groups every open issue under its urgency grade, most urgent first, each with its reason", () => {
+    const urgent = d.bodyText.indexOf("URGENT: fix now (1)");
+    const soon = d.bodyText.indexOf("SOON: this week (3)");
+    const later = d.bodyText.indexOf("LATER: roadmap (1)");
+    expect(urgent).toBeGreaterThan(0);
+    expect(soon).toBeGreaterThan(urgent);
+    expect(later).toBeGreaterThan(soon);
+    expect(d.bodyText).toContain("URGENT: fix now (1)\n- TypeError: Cannot read property 'dose' of undefined [crash]\n  14 people crashed in 24h; 127 this week (80 the week before)");
+    expect(d.bodyText).toContain("- EXC_BAD_ACCESS: KERN_INVALID_ADDRESS [crash, new]\n  44 people crashed this week, 4 of them in 24h; 61 this week (0 the week before)");
+    expect(d.bodyText).toContain("- Error: came back [came back]\n  came back after it was resolved (2 people this week); 12 this week (0 the week before)");
+    expect(d.bodyText).toContain("- HTTP 500: Mixpanel 429 [server, new]\n  failed 9 times this week; 9 this week (0 the week before)");
+    expect(d.bodyText).toContain("LATER: roadmap (1)\n- Error: one person\n  1 person this week; 1 this week (0 the week before)");
   });
 
-  it("has sections for new, came back and the server", () => {
-    expect(d.bodyText).toContain("NEW THIS WEEK\n- EXC_BAD_ACCESS: KERN_INVALID_ADDRESS (61, 44 users)\n- HTTP 500: Mixpanel 429 (9, server)");
-    expect(d.bodyText).toContain("CAME BACK\n- Error: came back (12 this week)");
+  it("keeps the server section", () => {
     expect(d.bodyText).toContain("DASHBOARD SERVER\n1 failing route or cron, 9 failures this week:\n- /api/cron/sync-mixpanel: HTTP 500: Mixpanel 429 (9)");
   });
 
@@ -113,10 +125,10 @@ describe("buildErrorDigest", () => {
 
   it("reads sensibly on a quiet week with nobody on a reporting version", () => {
     const quiet = buildErrorDigest({ views: [], crashFree: [], health: { ...health, store: { lastAt: null, reportsYesterday: 0 }, users: { day: null, count: null } }, now, dashUrl: "https://dad.test" });
-    expect(quiet.subject).toBe("Errors this week: 0 reports, 0 new issues");
+    expect(quiet.subject).toBe("Errors this week: 0 urgent, 0 soon, 0 reports");
     expect(quiet.bodyText).toContain("No one opened 1.6.0 or later this week.");
-    expect(quiet.bodyText).toContain("Nothing was reported.");
-    expect(quiet.bodyText).not.toContain("NEW THIS WEEK");
+    expect(quiet.bodyText).toContain("URGENT: fix now (0)\nNothing urgent.");
+    expect(quiet.bodyText).toContain("LATER: roadmap (0)\nNone.");
     expect(quiet.bodyText).not.toContain("DASHBOARD SERVER");
   });
 
