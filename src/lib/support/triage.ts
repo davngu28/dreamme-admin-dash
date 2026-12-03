@@ -125,9 +125,9 @@ export function hasEnthusiasm(text: string): boolean {
  * How Dan's sent replies read. Shown to the drafting prompt and used as the
  * humanizer's voice sample. Names and facts are made up.
  */
-export const VOICE_EXAMPLES = `"Hi Jo! I've cancelled your trial, so you won't be charged on July 31. Thanks for giving DreamMe a try, and you're always welcome back :)"
-"Hi Jo! Those two numbers should match, so something's off. Could you send me your starting weight and the last weight you logged? I'll check what the app is doing with them & get it fixed."
-"Hi Jo, sorry about the double charge. I've refunded the second one, so it should be back on your card in a few days. Thanks for bearing with us, we're a tiny team & it really helps!"`;
+export const VOICE_EXAMPLES = `"Hi Jo! I've cancelled your trial, so you won't be charged on July 31. Thanks for giving DreamMe a try, and if you ever have feedback, message me anytime, I read every email myself :)"
+"Hi Jo! Those two numbers should match, so something's off. Could you send me your starting weight and the last weight you logged? I'll check what the app is doing with them & get it fixed. Anything else you notice, just reply here, I read all of these personally!"
+"Hi Jo, sorry about the double charge. I've refunded the second one, so it should be back on your card in a few days. We're a tiny team & I read every email myself, so if anything else feels off, tell me!"`;
 
 /**
  * Guarantee the brand voice. The model reliably drops all enthusiasm on
@@ -143,6 +143,31 @@ export function ensureEnthusiasm(text: string, variant = 0): string {
   const bodyPart = text.slice(0, idx).replace(/\s+$/, "");
   const signPart = text.slice(idx);
   return `${bodyPart}\n\n${closer}\n\n${signPart}`;
+}
+
+/**
+ * Dan wants every AI draft to tell people they can write any time and that he
+ * reads every email himself (2026-12-02). The prompt asks for it in the
+ * model's own words; these fixed versions fill in when a draft has none.
+ * "feel free to" is avoided on purpose: it is on the AI_TELLS list.
+ */
+export const PERSONAL_LINES = [
+  "If you have any other feedback, message me anytime, I read every email myself :)",
+  "And if anything else comes up, just reply here. I read all of our emails personally!",
+];
+
+/** True when a draft already says Dan reads the emails himself. Pure — unit-tested. */
+export function hasPersonalLine(text: string): boolean {
+  return /\bread\b[^.!?\n]*\b(myself|personally)\b/i.test(text) || /\bpersonally read\b/i.test(text);
+}
+
+/** Add the personal line above the sign-off when a draft has none. Pure — unit-tested. */
+export function ensurePersonalLine(text: string, variant = 0): string {
+  if (hasPersonalLine(text)) return text;
+  const line = PERSONAL_LINES[variant % PERSONAL_LINES.length];
+  const idx = text.toLowerCase().lastIndexOf(SIGNOFF.toLowerCase());
+  if (idx === -1) return `${text.replace(/\s+$/, "")}\n\n${line}`;
+  return `${text.slice(0, idx).replace(/\s+$/, "")}\n\n${line}\n\n${text.slice(idx)}`;
 }
 
 export function cleanDraft(raw: string, variant = 0): string {
@@ -360,7 +385,7 @@ Voice rules (strict):
 - Open "Hi <first name>!" and then go straight to the answer, or to what Dan has done. No warm-up sentence.
 - Don't repeat their problem back to them, don't tell them they're right, don't praise them for writing in, and don't guess at the cause of a bug ("this sounds like a calculation bug"): say what you'll check.
 - Short and casual: contractions, everyday words, a mix of short and longer sentences. "&" and ":)" are fine. Usually 2-5 sentences before the sign-off.
-- One thank-you at most, and at most one warm line (usually the last one), and it has to be true: we're a tiny team, so their patience or feedback really helps.
+- One thank-you at most. End with one line, in your own words and different in each draft, telling them they can message Dan anytime with any other feedback and that he reads every email himself (e.g. "If you have any other feedback, message me anytime, I read every email myself :)"). That line is the reply's warm closer; don't add another.
 - Warm, not bubbly: one or two "!" (or a ":)") per reply. Never on an apology or bad news ("Sorry you were charged twice!" reads as flippant). Apologise once, plainly. No "for any inconvenience".
 - If you need something from them, ask for exactly that in one sentence and say what you'll do with it.
 - Never write any of these, they read as AI: ${AI_TELLS.map((p) => `"${p.trim()}"`).join(", ")}. No rule-of-three lists, no "it's not just X, it's Y", no vague upbeat closer.
@@ -452,7 +477,7 @@ Classify and draft two replies now.`;
         latestMessage: latestInbound ? messageText(latestInbound.body_text, latestInbound.body_html) : "",
       })
     : [];
-  const drafts = humanized.map((d, i) => cleanDraft(d, i));
+  const drafts = humanized.map((d, i) => cleanDraft(ensurePersonalLine(d, i), i));
 
   return {
     triage: {

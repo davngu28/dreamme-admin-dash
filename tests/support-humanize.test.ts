@@ -14,7 +14,7 @@ vi.mock("@/lib/anthropic", () => ({
 }));
 
 import { aiTells, factTokens, HUMANIZER_GUIDE, keepsFacts, pickDrafts } from "@/lib/support/humanize";
-import { hasEnthusiasm, triageThread, VOICE_EXAMPLES } from "@/lib/support/triage";
+import { ensurePersonalLine, hasEnthusiasm, hasPersonalLine, PERSONAL_LINES, triageThread, VOICE_EXAMPLES } from "@/lib/support/triage";
 
 const SIGNOFF = "Dan, co-founder of DreamMe";
 
@@ -44,6 +44,7 @@ describe("aiTells", () => {
     expect(examples).toHaveLength(3);
     for (const e of examples) {
       expect(aiTells(e)).toEqual([]);
+      expect(hasPersonalLine(e)).toBe(true);
       expect(hasEnthusiasm(e)).toBe(true);
       expect(e).not.toMatch(/[—–]/);
     }
@@ -108,7 +109,12 @@ describe("triageThread runs every draft through the humanizer", () => {
     expect(h.system).toContain("Hi Jo! I've cancelled your trial");
     expect(h.user).toContain('contains: "absolutely right"');
     expect(h.user).toContain("It says I lost 45 lb");
-    expect(out.drafts).toEqual([HUMAN, HUMAN.replace("Those should", "Those two should")]);
+    expect(out.drafts).toEqual([ensurePersonalLine(HUMAN, 0), ensurePersonalLine(HUMAN.replace("Those should", "Those two should"), 1)]);
+    // Every final draft carries the "I read every email myself" line, above the sign-off.
+    for (const d of out.drafts) {
+      expect(hasPersonalLine(d)).toBe(true);
+      expect(d.trimEnd().endsWith(SIGNOFF)).toBe(true);
+    }
   });
 
   it("keeps the model's drafts (cleaned) when the humanizer call fails", async () => {
@@ -133,5 +139,39 @@ describe("triageThread runs every draft through the humanizer", () => {
     await run();
     expect(model.prompts[0].system).toContain('"absolutely right"');
     expect(model.prompts[0].system).not.toContain("BUBBLY");
+  });
+});
+
+describe("the 'I read every email myself' line", () => {
+  it("is added above the sign-off when a draft has none, different per draft", () => {
+    const a = ensurePersonalLine(HUMAN, 0);
+    const b = ensurePersonalLine(HUMAN, 1);
+    expect(a).toContain(PERSONAL_LINES[0]);
+    expect(b).toContain(PERSONAL_LINES[1]);
+    expect(a.trimEnd().endsWith(SIGNOFF)).toBe(true);
+    expect(a.indexOf(PERSONAL_LINES[0])).toBeLessThan(a.lastIndexOf(SIGNOFF));
+  });
+
+  it("is not added twice when the model already wrote its own version", () => {
+    const own = `Hi Jo! Done. If anything else comes up, just message me, I read every one of these myself :)
+
+${SIGNOFF}`;
+    expect(hasPersonalLine(own)).toBe(true);
+    expect(ensurePersonalLine(own, 0)).toBe(own);
+    expect(hasPersonalLine("I personally read all of them!")).toBe(true);
+  });
+
+  it("does not mistake other uses of 'read' for it", () => {
+    expect(hasPersonalLine(HUMAN)).toBe(false);
+    expect(hasPersonalLine("Hi Jo! I read your message. I'll fix it myself.")).toBe(false);
+  });
+
+  it("the fixed versions are warm, dash-free and not on the AI phrase list", () => {
+    for (const l of PERSONAL_LINES) {
+      expect(aiTells(l)).toEqual([]);
+      expect(hasEnthusiasm(l)).toBe(true);
+      expect(hasPersonalLine(l)).toBe(true);
+      expect(l).not.toMatch(/[—–]/);
+    }
   });
 });

@@ -152,6 +152,7 @@ Rules for the edit:
 - Rewrite, don't delete: keep every fact, step, link, amount, date and promise, and whatever the reply asks the customer for. Change the wording, never what Dan is telling them or what he has done.
 - Keep numbered steps as numbered steps, plain text.
 - Keep the greeting ("Hi <name>!" or "Hi <name>,") and the sign-off line exactly: "${params.signoff}".
+- Keep the line near the end telling them they can message Dan anytime and that he reads every email himself. Dan wants it in every reply; reword it if it sounds stiff, never drop it.
 - Keep it warm: at least one "!" or ":)" somewhere, never on an apology or bad news.
 - No em dashes or en dashes anywhere.
 - Keep the two drafts different from each other (one is usually shorter).
