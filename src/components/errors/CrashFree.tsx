@@ -8,7 +8,7 @@
  */
 import * as React from "react";
 import { thStyle } from "../porcelain";
-import { CRASH_FREE_DAYS, CRASH_FREE_WARN, CRASH_MIN_USER_DAYS, MIN_REPORTING_VERSION, pct, type UsersStale, type VersionHealth } from "@/lib/errors/view";
+import { CRASH_FREE_DAYS, CRASH_FREE_WARN, CRASH_MIN_USER_DAYS, CRASH_PLATFORM_LABEL, CRASH_PLATFORMS, MIN_REPORTING_VERSION, pct, type PlatformCrashFree, type UsersStale, type VersionHealth } from "@/lib/errors/view";
 import { ago, Bars, n, when } from "./shared";
 
 const MAX_ROWS = 4;
@@ -27,7 +27,23 @@ function caveat(v: VersionHealth): string | null {
   return null;
 }
 
-export function CrashFree({ versions, stale, isMobile }: { versions: VersionHealth[]; stale?: UsersStale | null; isMobile: boolean }) {
+/**
+ * One version's numbers per phone platform, e.g.
+ * "iOS 99.4% (3 of 1,204) · Android: too few people to judge (0 of 64)".
+ * Null when the split has nothing for this version (before migration 0135).
+ */
+export function platformLine(version: string, platforms: PlatformCrashFree | undefined): string | null {
+  const parts: string[] = [];
+  for (const p of CRASH_PLATFORMS) {
+    const v = platforms?.[p]?.find((x) => x.version === version);
+    if (!v || (v.users === 0 && v.crashed === 0)) continue;
+    const counts = `${n(v.crashed)} of ${n(v.users)}`;
+    parts.push(v.enough && v.crashFree != null ? `${CRASH_PLATFORM_LABEL[p]} ${pct(v.crashFree)} (${counts})` : `${CRASH_PLATFORM_LABEL[p]}: too few people to judge (${counts})`);
+  }
+  return parts.length ? parts.join(" · ") : null;
+}
+
+export function CrashFree({ versions, platforms, stale, isMobile }: { versions: VersionHealth[]; platforms?: PlatformCrashFree; stale?: UsersStale | null; isMobile: boolean }) {
   // Nothing loaded (before migration 0126) or Mixpanel has no rows yet.
   if (!versions.length) return null;
   const reporting = versions.filter((v) => v.reporting);
@@ -67,6 +83,9 @@ export function CrashFree({ versions, stale, isMobile }: { versions: VersionHeal
               <div style={{ font: "400 12.5px/1.5 var(--font-ui)", color: "var(--ink-3)", marginTop: 2 }}>
                 {people(v.crashed)} crashed · {n(v.latestUsers)} a day{caveat(v) ? ` · ${caveat(v)}` : ""}
               </div>
+              {platformLine(v.version, platforms) && (
+                <div style={{ font: "400 12.5px/1.5 var(--font-ui)", color: "var(--ink-3)", marginTop: 2 }}>{platformLine(v.version, platforms)}</div>
+              )}
             </div>
           ))}
         </div>
@@ -90,6 +109,9 @@ export function CrashFree({ versions, stale, isMobile }: { versions: VersionHeal
                     {v.share != null && (
                       <span style={{ font: "400 12.5px var(--font-ui)", color: "var(--ink-3)", marginLeft: 10 }}>{pct(v.share)} of users</span>
                     )}
+                    {platformLine(v.version, platforms) && (
+                      <div style={{ font: "400 12.5px var(--font-ui)", color: "var(--ink-3)", marginTop: 3 }}>{platformLine(v.version, platforms)}</div>
+                    )}
                   </td>
                   <td style={cell}>
                     <span style={{ font: "650 15px var(--font-ui)", color: rateColor(v) }}>{v.crashFree == null ? "—" : pct(v.crashFree)}</span>
@@ -109,7 +131,7 @@ export function CrashFree({ versions, stale, isMobile }: { versions: VersionHeal
 
       <p style={{ font: "400 12.5px/1.55 var(--font-ui)", color: "var(--ink-3)", margin: "10px 2px 0", maxWidth: "78ch" }}>
         People who crashed that day, out of the people who used that version (Mixpanel). Days are Eastern and today is still filling in. A version
-        needs {n(CRASH_MIN_USER_DAYS)} user-days before its number means much.
+        needs {n(CRASH_MIN_USER_DAYS)} user-days before its number means much, and so does each platform's line under it (crashed of user-days).
         {olderUsers > 0 && ` Versions before ${MIN_REPORTING_VERSION} (${n(olderUsers)} people a day) still report to sentry.io and aren't counted.`}
       </p>
     </section>

@@ -6,7 +6,8 @@ import { NextResponse } from "next/server";
 import { checkAdminAuth } from "@/lib/auth-ingest";
 import { MissingTableError, internalConfigured } from "@/lib/revenue-plan/db";
 import { errorsConfig } from "@/lib/errors/ingest";
-import { listCrashFree, listIssueReach, listIssues, loadUsersRefresh } from "@/lib/errors/store";
+import { listCrashFree, listCrashFreePlatforms, listIssueReach, listIssues, loadUsersRefresh } from "@/lib/errors/store";
+import { loadCanary } from "@/lib/errors/watch";
 import { gradeIssues, versionUsersMap } from "@/lib/errors/urgency";
 import { buildIssueViews, connectionState, usersStaleOf } from "@/lib/errors/view";
 
@@ -18,7 +19,15 @@ export async function GET(req: Request) {
   if (!internalConfigured()) return NextResponse.json({ ok: false, error: "Supabase service role not configured" }, { status: 500 });
   const now = new Date();
   try {
-    const [{ issues, daily }, crashFree, usersRefresh, reach] = await Promise.all([listIssues(now), listCrashFree(now), loadUsersRefresh().catch(() => null), listIssueReach()]);
+    const [{ issues, daily }, crashFree, usersRefresh, reach, crashFreePlatforms, canary] = await Promise.all([
+      listIssues(now),
+      listCrashFree(now),
+      loadUsersRefresh().catch(() => null),
+      listIssueReach(),
+      // Both are extras on this page: a failure leaves their panel out, not the tab.
+      listCrashFreePlatforms(now).catch(() => ({})),
+      loadCanary(now).catch(() => null),
+    ]);
     const usersStale = usersStaleOf(usersRefresh, now);
     // Each issue with its urgency grade and one-line reason (src/lib/errors/urgency.ts).
     const views = gradeIssues(buildIssueViews(issues, daily, now), { now, reach, versionUsers: usersRefresh?.lastAt && !usersStale ? versionUsersMap(crashFree) : undefined });
@@ -31,6 +40,8 @@ export async function GET(req: Request) {
       connection: connectionState(issues, now),
       views,
       crashFree,
+      crashFreePlatforms,
+      canary,
       usersStale,
     });
   } catch (e) {
