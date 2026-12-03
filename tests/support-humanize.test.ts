@@ -1,0 +1,137 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+// The model, scripted per call: the triage call first, then the humanizer.
+const model = vi.hoisted(() => ({ answers: [] as unknown[], prompts: [] as { system: string; user: string }[] }));
+vi.mock("@/lib/anthropic", () => ({
+  anthropicConfigured: () => true,
+  callClaude: async (p: { system?: string; content: { text?: string }[] }) => {
+    model.prompts.push({ system: p.system ?? "", user: p.content[0]?.text ?? "" });
+    const next = model.answers.shift();
+    if (next instanceof Error) throw next;
+    return JSON.stringify(next ?? {});
+  },
+  firstJson: (raw: string) => JSON.parse(raw),
+}));
+
+import { aiTells, factTokens, HUMANIZER_GUIDE, keepsFacts, pickDrafts } from "@/lib/support/humanize";
+import { hasEnthusiasm, triageThread, VOICE_EXAMPLES } from "@/lib/support/triage";
+
+const SIGNOFF = "Dan, co-founder of DreamMe";
+
+// Made up, in the style Dan called "so AI" on 2026-12-02.
+const BOTTY =
+  "Hi Jo! Ha, you’re absolutely right to call that out, 45 and 43 are not the same number! This sounds like a calculation bug on our end, and I'd love to dig into it for you. Really appreciate you catching this!\n\nDan, co-founder of DreamMe";
+const HUMAN =
+  "Hi Jo! Those should match, so something's off. Could you send me your starting weight and the last weight you logged? I'll check what the app is doing with 45 and 43 & get it fixed.\n\nDan, co-founder of DreamMe";
+
+beforeEach(() => {
+  model.answers = [];
+  model.prompts = [];
+});
+
+describe("aiTells", () => {
+  it("finds the support-bot phrases, curly apostrophes included", () => {
+    expect(aiTells(BOTTY)).toEqual(["absolutely right", "right to call that out", "i'd love to", "really appreciate", "appreciate you ", "dig into", "on our end", "sounds like a"]);
+  });
+
+  it("leaves a human reply alone, including Dan's own 'thanks for reaching out'", () => {
+    expect(aiTells(HUMAN)).toEqual([]);
+    expect(aiTells("Thanks so much for reaching out, and sorry about the hassle!")).toEqual([]);
+  });
+
+  it("the voice examples pass their own checks", () => {
+    const examples = VOICE_EXAMPLES.split("\n").map((l) => l.replace(/^"|"$/g, ""));
+    expect(examples).toHaveLength(3);
+    for (const e of examples) {
+      expect(aiTells(e)).toEqual([]);
+      expect(hasEnthusiasm(e)).toBe(true);
+      expect(e).not.toMatch(/[—–]/);
+    }
+  });
+
+  it("the guide keeps the skill's em dash rule and its false-positive warning", () => {
+    expect(HUMANIZER_GUIDE).toMatch(/no em or en dashes/);
+    expect(HUMANIZER_GUIDE).toMatch(/Do NOT flatten what is human/);
+  });
+});
+
+describe("keepsFacts", () => {
+  it("collects links, amounts and numbers", () => {
+    expect(factTokens("Refunded $69.99 on Dec 3, see https://reportaproblem.apple.com.")).toEqual(["https://reportaproblem.apple.com", "$69.99", "3"]);
+  });
+
+  it("rejects a rewrite that drops an amount, a link or a step", () => {
+    const orig = "Hi Jo! I've refunded $69.99.\n1. Open Settings\n2. Tap Subscriptions\nhttps://reportaproblem.apple.com";
+    expect(keepsFacts(orig, orig.replace("$69.99", "the charge"))).toBe(false);
+    expect(keepsFacts(orig, orig.replace("https://reportaproblem.apple.com", "Apple's site"))).toBe(false);
+    expect(keepsFacts(orig, orig.replace("2. Tap Subscriptions", ""))).toBe(false);
+    expect(keepsFacts(orig, orig.replace("I've refunded", "Done, I refunded"))).toBe(true);
+  });
+});
+
+describe("pickDrafts", () => {
+  it("takes each usable rewrite and keeps the original where the rewrite fails", () => {
+    const out = pickDrafts([BOTTY, HUMAN], { drafts: [HUMAN, ""] }, SIGNOFF);
+    expect(out).toEqual([HUMAN, HUMAN]);
+  });
+
+  it("keeps the original when the rewrite loses the sign-off, a fact, or most of the reply", () => {
+    expect(pickDrafts([HUMAN], { drafts: [HUMAN.replace(SIGNOFF, "Dan")] }, SIGNOFF)).toEqual([HUMAN]);
+    expect(pickDrafts([HUMAN], { drafts: [HUMAN.replace("45 and 43", "the numbers")] }, SIGNOFF)).toEqual([HUMAN]);
+    expect(pickDrafts([HUMAN], { drafts: [`Hi Jo! 45 43\n\n${SIGNOFF}`] }, SIGNOFF)).toEqual([HUMAN]);
+  });
+
+  it("keeps the originals on nonsense output", () => {
+    expect(pickDrafts([HUMAN], null, SIGNOFF)).toEqual([HUMAN]);
+    expect(pickDrafts([HUMAN], { drafts: "nope" }, SIGNOFF)).toEqual([HUMAN]);
+  });
+});
+
+describe("triageThread runs every draft through the humanizer", () => {
+  const run = () =>
+    triageThread({
+      subject: "Weight loss number is wrong",
+      fromEmail: "jo@example.com",
+      fromName: "Jo",
+      source: "email",
+      messages: [{ direction: "inbound", body_text: "It says I lost 45 lb but my log says 43.", body_html: null, sent_at: "2026-12-02T15:00:00Z" }],
+      userContext: null,
+    });
+  const triageAnswer = { is_spam: false, classification: "question", urgency: "normal", bug_report: true, summary: "Weight total mismatch", drafts: [BOTTY, BOTTY.replace("Hi Jo!", "Hi Jo,")] };
+
+  it("sends both drafts with the tells it found and the customer's message, and uses the result", async () => {
+    model.answers = [triageAnswer, { audit: [["sycophantic"], ["sycophantic"]], drafts: [HUMAN, HUMAN.replace("Those should", "Those two should")] }];
+    const out = await run();
+    expect(model.prompts).toHaveLength(2);
+    const h = model.prompts[1];
+    expect(h.system).toContain("Signs of AI writing");
+    expect(h.system).toContain("Hi Jo! I've cancelled your trial");
+    expect(h.user).toContain('contains: "absolutely right"');
+    expect(h.user).toContain("It says I lost 45 lb");
+    expect(out.drafts).toEqual([HUMAN, HUMAN.replace("Those should", "Those two should")]);
+  });
+
+  it("keeps the model's drafts (cleaned) when the humanizer call fails", async () => {
+    model.answers = [triageAnswer, new Error("overloaded")];
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const out = await run();
+    spy.mockRestore();
+    expect(out.drafts).toHaveLength(2);
+    expect(out.drafts[0]).toContain("absolutely right");
+    expect(out.triage.bug_report).toBe(true);
+  });
+
+  it("makes no humanizer call for spam", async () => {
+    model.answers = [{ ...triageAnswer, is_spam: true, drafts: [] }];
+    const out = await run();
+    expect(model.prompts).toHaveLength(1);
+    expect(out.drafts).toEqual([]);
+  });
+
+  it("the drafting prompt itself now lists the tells and the voice examples", async () => {
+    model.answers = [triageAnswer, { drafts: [HUMAN, HUMAN] }];
+    await run();
+    expect(model.prompts[0].system).toContain('"absolutely right"');
+    expect(model.prompts[0].system).not.toContain("BUBBLY");
+  });
+});

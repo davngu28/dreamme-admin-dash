@@ -1365,7 +1365,7 @@ describe("FREE_VERSION_GUIDANCE: the Meet Sushi first link", async () => {
   });
   it("is part of the drafting system prompt", () => {
     const src = readFileSync("src/lib/support/triage.ts", "utf8");
-    expect(src).toMatch(/\$\{FREE_VERSION_GUIDANCE\}\s+This is the target voice/);
+    expect(src).toMatch(/\$\{FREE_VERSION_GUIDANCE\}\s+Voice examples/);
   });
 });
 

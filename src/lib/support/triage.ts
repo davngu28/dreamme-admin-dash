@@ -6,12 +6,15 @@
  *  - no em/en dashes anywhere in a draft (Dan's rule for his-voice email)
  *  - no markdown bold (replies go out as plain text, so ** would show literally)
  *  - sign-off "Dan, co-founder of DreamMe" is always present
+ * Between the model and those guards, both drafts go through the humanizer
+ * pass (./humanize.ts), which edits out the signs of AI writing.
  * A static sender deny-list short-circuits BEFORE spending tokens.
  */
 import { callClaude, firstJson, anthropicConfigured } from "@/lib/anthropic";
 import { messageText } from "./email-text";
 import { isStripeRetrying, stripeStatusOf } from "./action-effects";
 import { bugUrgencyFloor, feedbackCategoryOf } from "./bug-report";
+import { AI_TELLS, humanizeDrafts } from "./humanize";
 import type {
   SubscriptionInfo,
   SupportMessageRow,
@@ -109,14 +112,22 @@ const SIGNOFF = "Dan, co-founder of DreamMe";
  * an apology (which is exactly where the model tends to go flat).
  */
 const WARM_CLOSERS = [
-  "Thanks so much for bearing with me!",
-  "Thanks so much for giving DreamMe a try!",
+  "Thanks for bearing with me!",
+  "Thanks for giving DreamMe a try!",
 ];
 
-/** DreamMe's voice is bubbly: a reply with no exclamation mark is off-brand. */
+/** DreamMe's voice is warm: a reply with no "!" and no ":)" is off-brand. */
 export function hasEnthusiasm(text: string): boolean {
-  return text.includes("!");
+  return text.includes("!") || text.includes(":)");
 }
+
+/**
+ * How Dan's sent replies read. Shown to the drafting prompt and used as the
+ * humanizer's voice sample. Names and facts are made up.
+ */
+export const VOICE_EXAMPLES = `"Hi Jo! I've cancelled your trial, so you won't be charged on July 31. Thanks for giving DreamMe a try, and you're always welcome back :)"
+"Hi Jo! Those two numbers should match, so something's off. Could you send me your starting weight and the last weight you logged? I'll check what the app is doing with them & get it fixed."
+"Hi Jo, sorry about the double charge. I've refunded the second one, so it should be back on your card in a few days. Thanks for bearing with us, we're a tiny team & it really helps!"`;
 
 /**
  * Guarantee the brand voice. The model reliably drops all enthusiasm on
@@ -343,25 +354,26 @@ export async function triageThread(params: {
 
   const system = `You triage customer support for DreamMe, a GLP-1 weight-loss companion iOS/Android app with a subscription (7-day free trial). You classify the conversation and write TWO alternative reply drafts in the voice of Dan, the co-founder.
 
-DreamMe's brand voice is BUBBLY, warm and genuinely enthusiastic. Write like a happy human who is glad to help, never like a support desk.
+The drafts must read as if a real person typed them, not a support desk and not an AI assistant. Friendly and quick. If a sentence sounds like customer service or a chatbot, cut it.
 
-Dan's voice rules (strict):
-- Be upbeat and use exclamation marks naturally, usually 1-3 per reply (the greeting, the "that's it!", the thank you). A reply with zero exclamation marks is off-brand.
-- Never aim that energy AT someone's problem. No exclamation mark on an apology or on bad news ("Sorry you were charged twice!" reads as flippant). Be sincere and warm there, and put the brightness in the help, the reassurance, and the thanks.
-- This still applies when someone is upset or owed a refund: apologise plainly, then close warm and bright ("Thanks so much for bearing with me!"). EVERY reply ends up with at least one exclamation mark somewhere. Zero is always wrong.
-- Plain, conversational, short sentences. No corporate speak, no "we apologize for any inconvenience".
-- Thank people warmly and let them feel like a person: we are a tiny team and it genuinely means a lot.
+Voice rules (strict):
+- Open "Hi <first name>!" and then go straight to the answer, or to what Dan has done. No warm-up sentence.
+- Don't repeat their problem back to them, don't tell them they're right, don't praise them for writing in, and don't guess at the cause of a bug ("this sounds like a calculation bug"): say what you'll check.
+- Short and casual: contractions, everyday words, a mix of short and longer sentences. "&" and ":)" are fine. Usually 2-5 sentences before the sign-off.
+- One thank-you at most, and at most one warm line (usually the last one), and it has to be true: we're a tiny team, so their patience or feedback really helps.
+- Warm, not bubbly: one or two "!" (or a ":)") per reply. Never on an apology or bad news ("Sorry you were charged twice!" reads as flippant). Apologise once, plainly. No "for any inconvenience".
+- If you need something from them, ask for exactly that in one sentence and say what you'll do with it.
+- Never write any of these, they read as AI: ${AI_TELLS.map((p) => `"${p.trim()}"`).join(", ")}. No rule-of-three lists, no "it's not just X, it's Y", no vague upbeat closer.
 - NEVER use em dashes or en dashes.
 - Sign off exactly: "${SIGNOFF}"
-- Keep replies short: 2-6 sentences before the sign-off in most cases.
 - Never promise features or timelines. Never give medical advice; suggest talking to their provider for dosing/medical questions.
 - If the user asked a how-to question, answer it concretely.
-- The two drafts should be genuinely different takes (e.g. one short and punchy, one that explains a little more), not paraphrases. BOTH must sound bubbly and upbeat, neither is the "flat" option.
+- The two drafts should be genuinely different takes (e.g. one very short, one that explains a little more), not paraphrases.
 
 ${FREE_VERSION_GUIDANCE}
 
-This is the target voice, match this energy:
-"Hi Jo! Great news, I've gone ahead and cancelled your trial, so you won't be charged on July 31. Thanks so much for giving DreamMe a try, and if you ever fancy jumping back in you are always welcome!"
+Voice examples. Copy the tone and length only: the names and facts in them are made up, never reuse them.
+${VOICE_EXAMPLES}
 
 Output STRICTLY JSON:
 {"is_spam": boolean, "classification": "refund_request"|"cancel_trial"|"question"|"feedback"|"other", "urgency": "low"|"normal"|"high", "feature_request": boolean, "discount_request": boolean, "bug_report": boolean, "summary": string, "drafts": [string, string]}
@@ -407,20 +419,7 @@ Classify and draft two replies now.`;
     return firstJson(raw) as TriageJson;
   };
 
-  let parsed = await ask();
-
-  // The model reliably strips ALL enthusiasm from refund/apology replies,
-  // even though the prompt forbids that. Give it one corrective pass
-  // before falling back to the mechanical closer in cleanDraft().
-  const flat = (p: TriageJson) =>
-    p.is_spam !== true &&
-    Array.isArray(p.drafts) &&
-    p.drafts.some((d) => typeof d === "string" && !hasEnthusiasm(d));
-  if (flat(parsed)) {
-    parsed = await ask(
-      "REWRITE: at least one of those drafts had no exclamation mark, which is off-brand for DreamMe. Keep the apology sincere and exclamation-free, but make sure every draft ends on a warm, bright note that uses one. Return the same JSON shape.",
-    ).catch(() => parsed);
-  }
+  const parsed = await ask();
 
   const classification = CATEGORIES.includes(parsed.classification as ThreadCategory)
     ? (parsed.classification as ThreadCategory)
@@ -435,12 +434,25 @@ Classify and draft two replies now.`;
   // bugs under "general"), so the model decides those.
   const bugReport =
     !isSpam && (feedbackCategory === "bug_report" || parsed.bug_report === true);
-  const drafts = isSpam
+  const modelDrafts = isSpam
     ? []
     : (Array.isArray(parsed.drafts) ? parsed.drafts : [])
         .filter((d): d is string => typeof d === "string" && !!d.trim())
-        .slice(0, 2)
-        .map((d, i) => cleanDraft(d, i));
+        .slice(0, 2);
+  // Second pass: edit out the signs of AI writing (humanizer skill). Keeps
+  // the model's draft wherever the edit fails or drops a fact. cleanDraft()
+  // then guarantees dashes, sign-off and warmth either way.
+  const latestInbound = [...params.messages].reverse().find((m) => m.direction === "inbound");
+  const humanized = modelDrafts.length
+    ? await humanizeDrafts({
+        model: MODEL,
+        drafts: modelDrafts,
+        signoff: SIGNOFF,
+        voiceSample: VOICE_EXAMPLES,
+        latestMessage: latestInbound ? messageText(latestInbound.body_text, latestInbound.body_html) : "",
+      })
+    : [];
+  const drafts = humanized.map((d, i) => cleanDraft(d, i));
 
   return {
     triage: {
