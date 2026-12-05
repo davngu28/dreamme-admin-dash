@@ -4,14 +4,16 @@
  * "start trying a new format".
  *
  * Format = `competitor_ads.visual_format`, the label Outlier's classifier
- * gives each ad from its creative (ugc_talking_head, post_it, greenscreen…).
- * Ads saved with no media are never classified, so a new format hiding in
- * age-gated ads only shows up once the creative is captured (the scrape
- * health alert covers that gap).
+ * gives each ad (ugc_talking_head, post_it, greenscreen…). Ads saved with no
+ * media (media_type 'unknown', mostly age-gated) still get a label, but it is
+ * guessed from the caption alone, so they are left out on both sides of the
+ * comparison. A new format hiding in age-gated ads only shows up once the
+ * creative is captured (the scrape health alert covers that gap).
  *
  * Rule (pure, tested in tests/overview-competitor-formats.test.ts): a format
  * with at least MIN_ADS ads first seen in the last WINDOW_DAYS, that the
- * brand ran no ads in during the LOOKBACK_DAYS before, and only once we've
+ * brand had no ads running in during the LOOKBACK_DAYS before (older ads
+ * still running count, not just launches), and only once we've
  * tracked the brand for BASELINE_DAYS (Shotsy's first scrape on 2026-11-22
  * made every format look new). On MeAgain's history since July this would
  * have fired twice: comment_response (Aug 18) and post_it (Nov 7).
@@ -63,7 +65,8 @@ export interface BrandFormatInput {
   trackedSince: string | null;
   /** Classified ads first seen in the last WINDOW_DAYS. */
   recent: RecentFormatAd[];
-  /** Ads per format first seen in the LOOKBACK_DAYS before the window. */
+  /** Ads per format first seen before the window and seen running in the
+   *  LOOKBACK_DAYS before it. */
   priorCounts: Record<string, number>;
 }
 
@@ -89,6 +92,8 @@ export function buildNewFormatAlerts(now: Date, brands: BrandFormatInput[]): Urg
       // Too soon after we started tracking the brand to know it's new.
       if (Date.parse(first) - Date.parse(b.trackedSince) < BASELINE_DAYS * DAY) continue;
       const live = ads.filter((a) => a.isActive).length;
+      // Say how much history the "none before" rests on (Shotsy's starts Nov 22).
+      const historyDays = Math.min(LOOKBACK_DAYS, Math.floor((windowStart - Date.parse(b.trackedSince)) / DAY));
       const hook = ads.find((a) => a.hook?.trim())?.hook?.trim();
       out.push({
         id: `competitor-format:${b.pageId}:${format}`,
@@ -97,7 +102,9 @@ export function buildNewFormatAlerts(now: Date, brands: BrandFormatInput[]): Urg
         title: `${b.name} is trying a new format: ${formatLabel(format)}`,
         detail:
           `${ads.length} ads since ${shortDate(first)} (${live} still live). ` +
-          `They ran none like this in the ${LOOKBACK_DAYS} days before.` +
+          (historyDays >= LOOKBACK_DAYS
+            ? `They ran none like this in the ${LOOKBACK_DAYS} days before.`
+            : `They ran none like this in the ${historyDays} days before (all the history we have for them).`) +
           (hook ? ` Example hook: "${hook.slice(0, 120)}${hook.length > 120 ? "…" : ""}"` : ""),
         link: { tab: "competitor-ads", label: "Competitor ads" },
       });
@@ -134,7 +141,7 @@ export async function loadNewFormatAlerts(now = new Date()): Promise<UrgentAlert
           `competitor_ads?select=first_seen_at&page_id=eq.${page}&first_seen_at=not.is.null&order=first_seen_at.asc&limit=1`,
         ),
         sbGetAll<{ visual_format: string; first_seen_at: string; is_active: boolean; hook: string | null }>(
-          `competitor_ads?select=visual_format,first_seen_at,is_active,hook&page_id=eq.${page}&visual_format=not.is.null&first_seen_at=gte.${windowStart}&order=first_seen_at.asc,id.asc`,
+          `competitor_ads?select=visual_format,first_seen_at,is_active,hook&page_id=eq.${page}&visual_format=not.is.null&media_type=neq.unknown&first_seen_at=gte.${windowStart}&order=first_seen_at.asc,id.asc`,
         ),
       ]);
       const recent = recentRows.map((r) => ({
@@ -149,7 +156,7 @@ export async function loadNewFormatAlerts(now = new Date()): Promise<UrgentAlert
         formats.map((f) =>
           sbCount(
             "internal",
-            `competitor_ads?select=id&page_id=eq.${page}&visual_format=eq.${encodeURIComponent(f)}&first_seen_at=gte.${lookbackStart}&first_seen_at=lt.${windowStart}`,
+            `competitor_ads?select=id&page_id=eq.${page}&visual_format=eq.${encodeURIComponent(f)}&media_type=neq.unknown&first_seen_at=lt.${windowStart}&last_seen_at=gte.${lookbackStart}`,
           ),
         ),
       );

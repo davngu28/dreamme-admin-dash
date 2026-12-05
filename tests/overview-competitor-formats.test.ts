@@ -47,6 +47,15 @@ describe("buildNewFormatAlerts", () => {
     ).toEqual([]);
   });
 
+  it("says how much history it has when that is under the lookback", () => {
+    const long = buildNewFormatAlerts(NOW, [brand({ recent: [ad("post_it", "02"), ad("post_it", "03")] })])[0];
+    expect(long.detail).toContain("in the 90 days before.");
+    const short = buildNewFormatAlerts(NOW, [
+      brand({ trackedSince: "2026-11-10T06:00:00Z", recent: [ad("post_it", "02"), ad("post_it", "03")] }),
+    ])[0];
+    expect(short.detail).toContain("in the 18 days before (all the history we have for them).");
+  });
+
   it("stays quiet in a brand's first two weeks of tracking", () => {
     expect(
       ids([brand({ trackedSince: "2026-11-24T00:00:00Z", recent: [ad("post_it", "02"), ad("post_it", "03")] })]),
