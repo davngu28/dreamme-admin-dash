@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   addDays,
+  borrowFromCopies,
   briefFromAd,
   buildAdViews,
   buildCpps,
@@ -17,6 +18,7 @@ import {
   topicsOf,
   type ArchiveAd,
   type CompetitorAdRow,
+  type CreativeDonor,
   type RankRow,
 } from "@/lib/competitor-ads-tab/logic";
 import { foreplayIdMap, hookId, parseArchiveFiles, parseCsv, parseHooksCsv, parseWithTextIds } from "@/lib/competitor-ads-tab/archive-import";
@@ -266,5 +268,46 @@ describe("archive import parsers", () => {
     expect(h).toMatchObject({ position: 1, brand: "brandx", hook: "day 4 / shot day, checklist", ad_archive_id: "11", first_start: "2026-09-21" });
     expect(h.id).toBe(hookId("brandx", "day 4 / shot day, checklist"));
     expect(parseCsv('a,"b ""c"""\n')).toEqual([["a", 'b "c"']]);
+  });
+});
+
+describe("borrowFromCopies", () => {
+  const donor = (over: Partial<CreativeDonor> = {}): CreativeDonor => ({
+    ad_archive_id: "200",
+    page_id: "p1",
+    collation_id: "c1",
+    thumbnail_url: "https://x/200.jpg",
+    video_archive_url: "https://x/videos/a1.mp4",
+    video_duration_s: 31,
+    media_type: "video",
+    last_seen_at: "2026-12-04T00:00:00Z",
+    ...over,
+  });
+  const now = "2026-12-05T12:00:00Z";
+
+  it("gives a hidden ad the creative of a captured copy and says which", () => {
+    const [r] = borrowFromCopies([ad({ media_type: "unknown", collation_id: "c1" })], [donor()]);
+    expect(r).toMatchObject({ thumbnail_url: "https://x/200.jpg", video_archive_url: "https://x/videos/a1.mp4", video_duration_s: 31, media_type: "video", thumb_from: "200" });
+    const [v] = buildAdViews([r], "Brand", indexRanks([]), now, false);
+    expect(v).toMatchObject({ thumb: "https://x/200.jpg", mediaType: "video", thumbFrom: "200", adArchiveId: "100" });
+  });
+
+  it("takes the newest capture in the group", () => {
+    const [r] = borrowFromCopies([ad({ media_type: "unknown", collation_id: "c1" })], [donor(), donor({ ad_archive_id: "300", thumbnail_url: "https://x/300.jpg", last_seen_at: "2026-12-05T00:00:00Z" })]);
+    expect(r.thumb_from).toBe("300");
+  });
+
+  it("leaves captured ads, other pages, other groups and ungrouped ads alone", () => {
+    const rows = [
+      ad({ ad_archive_id: "1", thumbnail_url: "https://x/own.jpg", collation_id: "c1" }),
+      ad({ ad_archive_id: "2", media_type: "unknown", collation_id: "c1", page_id: "p2" }),
+      ad({ ad_archive_id: "3", media_type: "unknown", collation_id: "c9" }),
+      ad({ ad_archive_id: "4", media_type: "unknown" }),
+    ];
+    const out = borrowFromCopies(rows, [donor(), donor({ ad_archive_id: "5", collation_id: "c9", thumbnail_url: null })]);
+    expect(out).toEqual(rows);
+    const views = buildAdViews(out, "Brand", indexRanks([]), now, false);
+    expect(views.map((v) => v.thumbFrom)).toEqual([null, null, null, null]);
+    expect(views[3].mediaType).toBe("none");
   });
 });

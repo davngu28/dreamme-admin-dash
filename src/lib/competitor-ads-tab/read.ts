@@ -19,6 +19,7 @@ import { spGet, spPatch, spPost, spDelete } from "@/lib/support/db";
 import { foreplayIdMap, parseArchiveFiles, parseHooksCsv, type HookRow } from "./archive-import";
 import {
   addDays,
+  borrowFromCopies,
   buildAdViews,
   buildCpps,
   buildIdentities,
@@ -30,6 +31,7 @@ import {
   type ArchiveAd,
   type CompetitorAdRow,
   type CppView,
+  type CreativeDonor,
   type FormatMix,
   type IdentityView,
   type LandingMix,
@@ -46,6 +48,14 @@ const LOCAL_PAGES: Record<string, string> = { meagain: "539227915950887", shotsy
 
 const AD_COLS =
   "id,ad_archive_id,page_id,page_name,is_active,started_at,ended_at,first_seen_at,media_type,format,thumbnail_url,video_archive_url,title,body,hook,angle,messaging_theme,cta_text,link_url,ad_library_url,collation_id,collation_count,media_asset_id,video_duration_s,eu_total_reach,display_name,display_page_id,is_partnership,impressions_rank,rank_prev,rank_peak,rank_bucket,ranked_at";
+
+/** Captured copies that can lend their frame to an ad Meta hid from the scrape (see borrowFromCopies). */
+function readDonors(inPages: string): Promise<CreativeDonor[]> {
+  return sbAll<CreativeDonor>(
+    "internal",
+    `competitor_ads?select=ad_archive_id,page_id,collation_id,thumbnail_url,video_archive_url,video_duration_s,media_type,last_seen_at&thumbnail_url=not.is.null&collation_id=not.is.null&${inPages}&order=id`,
+  ).catch(() => []);
+}
 
 export type Source = "table" | "local" | "missing";
 
@@ -187,8 +197,9 @@ export async function buildCompetitorAdsPayload(): Promise<CompetitorAdsPayload>
   const nameOfKey = new Map(brandRows.map((b) => [brandKey(b.brand_name), brandName(b.brand_name)]));
   const brandOfPage = (p: string) => nameOfKey.get(keyOfPage.get(p) ?? "") ?? "Unknown";
 
-  const [live, ranks, daily, allLite, archive, hooks, saves] = await Promise.all([
+  const [liveRaw, donors, ranks, daily, allLite, archive, hooks, saves] = await Promise.all([
     pageIds.length ? sbAll<CompetitorAdRow>("internal", `competitor_ads?select=${AD_COLS}&is_active=eq.true&${inPages}&order=id`) : [],
+    pageIds.length ? readDonors(inPages) : [],
     pageIds.length
       ? sbAll<RankRow>("internal", `competitor_ad_ranks?select=page_id,day,ad_archive_id,rank&source=eq.outlier&day=gte.${addDays(today, -16)}&${inPages}&order=day,page_id,ad_archive_id`)
       : [],
@@ -203,6 +214,7 @@ export async function buildCompetitorAdsPayload(): Promise<CompetitorAdsPayload>
     readHooks(),
     readSaves(),
   ]);
+  const live = borrowFromCopies(liveRaw, donors);
 
   // Brands with more than one page (Glowise) roll up under one name.
   const keys = [...new Set(brandRows.map((b) => brandKey(b.brand_name)))];
@@ -256,7 +268,7 @@ export async function buildCompetitorAdsPayload(): Promise<CompetitorAdsPayload>
   let savedEnded: AdView[] = [];
   if (endedIds.length) {
     const rows = await spGet<CompetitorAdRow[]>(`competitor_ads?select=${AD_COLS}&ad_archive_id=in.(${endedIds.map(encodeURIComponent).join(",")})`);
-    savedEnded = rows.flatMap((r) => buildAdViews([r], brandOfPage(r.page_id), indexRanks([]), now, false));
+    savedEnded = borrowFromCopies(rows, donors).flatMap((r) => buildAdViews([r], brandOfPage(r.page_id), indexRanks([]), now, false));
   }
 
   // Frames for archive hooks whose ad has ended (live ones come with the ads).
@@ -341,11 +353,12 @@ export async function readLaunches(windowDays: number): Promise<LaunchesPayload>
   const inPages = `page_id=in.(${brandRows.map((b) => b.page_id).join(",")})`;
   const nameOfPage = new Map(brandRows.map((b) => [b.page_id, brandName(b.brand_name)]));
 
-  const [rows, firstSeen] = await Promise.all([
+  const [rawRows, donors, firstSeen] = await Promise.all([
     sbAll<Omit<CompetitorAdRow, "first_seen_at" | "eu_total_reach" | "impressions_rank" | "rank_prev" | "rank_peak" | "rank_bucket" | "ranked_at">>(
       "internal",
       `competitor_ads?select=${LAUNCH_COLS}&started_at=gte.${from}&${inPages}&order=id`,
     ),
+    readDonors(inPages),
     Promise.all(
       brandRows.map((b) =>
         spGet<{ first_seen_at: string | null }[]>(`competitor_ads?select=first_seen_at&page_id=eq.${b.page_id}&first_seen_at=not.is.null&order=first_seen_at&limit=1`).then(
@@ -355,6 +368,10 @@ export async function readLaunches(windowDays: number): Promise<LaunchesPayload>
     ),
   ]);
 
+  const rows = borrowFromCopies(
+    rawRows.map((r) => ({ ...r, first_seen_at: null, eu_total_reach: null, impressions_rank: null, rank_prev: null, rank_peak: null, rank_bucket: null, ranked_at: null })),
+    donors,
+  );
   const out = rows.map((r) => ({
     ...r,
     // Long copy is cut; the drawer links the Ad Library for the rest.

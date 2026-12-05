@@ -173,7 +173,7 @@ export function AdsView({
           Breakouts: top 50 and at least 20 places higher than a week ago, or Outlier&apos;s breakout label (top 50, live 14 days or less). Long-running: live 30+ days and in the top 50 on 80% of the last 14 days, or top 5 now and a week ago.
         </p>
         <p style={{ margin: 0 }}>
-          Signals, in each ad&apos;s detail, count how many agree: top {SIGNALS.topRank} today, top {SIGNALS.topRank} on {SIGNALS.persistDays}+ of the last 14 days, live {SIGNALS.longRunDays}+ days, {SIGNALS.copies}+ live copies of the creative, EU reach in the brand&apos;s top quarter. &ldquo;No creative captured yet&rdquo; is a live ad whose video or image wasn&apos;t in the scrape, usually because it started the day before.
+          Signals, in each ad&apos;s detail, count how many agree: top {SIGNALS.topRank} today, top {SIGNALS.topRank} on {SIGNALS.persistDays}+ of the last 14 days, live {SIGNALS.longRunDays}+ days, {SIGNALS.copies}+ live copies of the creative, EU reach in the brand&apos;s top quarter. Since Nov 21 Meta hides many ads&apos; video or image from logged-out viewers, which the scrape is. Those cards show a copy&apos;s creative when Meta groups the ad with one that was captured; the rest say &ldquo;Meta hides this ad unless you&apos;re logged in&rdquo; and open in the Ad Library.
         </p>
       </About>
     </>
