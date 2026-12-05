@@ -43,7 +43,7 @@ export function scConfigured(): boolean {
 
 // --- Supabase helpers (same idiom as viral-apps.ts) ---------------------------
 
-async function sbSelect<T>(path: string): Promise<T[]> {
+export async function sbSelect<T>(path: string): Promise<T[]> {
   if (!SUPABASE_URL || !SUPABASE_ANON) throw new Error("Supabase not configured");
   const res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
     headers: { apikey: SUPABASE_ANON, Authorization: `Bearer ${SUPABASE_ANON}` },
@@ -53,7 +53,7 @@ async function sbSelect<T>(path: string): Promise<T[]> {
   return (await res.json()) as T[];
 }
 
-async function sbWrite(method: "POST" | "PATCH", path: string, body: unknown): Promise<void> {
+export async function sbWrite(method: "POST" | "PATCH", path: string, body: unknown): Promise<void> {
   if (!SUPABASE_URL || !SERVICE_ROLE) throw new Error("service role not configured");
   const res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
     method,
@@ -68,7 +68,7 @@ async function sbWrite(method: "POST" | "PATCH", path: string, body: unknown): P
   if (!res.ok) throw new Error(`Supabase write failed (${path.split("?")[0]}): ${res.status} ${await res.text()}`);
 }
 
-async function pool<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+export async function pool<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out: R[] = new Array(items.length);
   let next = 0;
   const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
