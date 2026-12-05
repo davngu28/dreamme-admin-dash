@@ -221,7 +221,7 @@ function TopThree({ ads, onOpen }: { ads: AdView[]; onOpen: (a: AdView) => void 
           <span style={{ display: "block", aspectRatio: "9 / 16", borderRadius: 8, overflow: "hidden", background: "var(--bg-2)", position: "relative" }}>
             <AdFrame
               src={a.thumb}
-              adArchiveId={a.adArchiveId}
+              adArchiveId={a.thumbFrom ?? a.adArchiveId}
               style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "contain" }}
               fallback={<span style={{ position: "absolute", inset: 0, padding: 8, font: "500 11px/1.3 var(--font-ui)", color: "var(--ink)", overflow: "hidden" }}>{adHeadline(a)}</span>}
             />

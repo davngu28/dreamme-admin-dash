@@ -54,7 +54,7 @@ export function TableBox({ children, minWidth = 720 }: { children: React.ReactNo
 
 // ---------------------------------------------------------------- ad cell
 
-const MEDIA_LABEL: Record<AdView["mediaType"], string> = { video: "Video", dco: "DCO", image: "Image", none: "No creative yet" };
+const MEDIA_LABEL: Record<AdView["mediaType"], string> = { video: "Video", dco: "DCO", image: "Image", none: "Hidden by Meta" };
 export const mediaLabel = (m: AdView["mediaType"]) => MEDIA_LABEL[m];
 
 // ---------------------------------------------------------------- frames
@@ -120,7 +120,7 @@ export function Thumb({ ad, size = 44 }: { ad: AdView; size?: number }) {
     objectPosition: "top",
     display: "block",
   };
-  return <AdFrame src={ad.thumb} adArchiveId={ad.adArchiveId} style={box} fallback={<span aria-hidden style={box} />} />;
+  return <AdFrame src={ad.thumb} adArchiveId={ad.thumbFrom ?? ad.adArchiveId} style={box} fallback={<span aria-hidden style={box} />} />;
 }
 
 export function adHeadline(ad: AdView): string {
@@ -160,7 +160,7 @@ const MIX: { key: keyof FormatMix; label: string; color: string }[] = [
   { key: "video", label: "Video", color: "var(--cat-1)" },
   { key: "dco", label: "DCO", color: "var(--cat-3)" },
   { key: "image", label: "Image", color: "var(--cat-5)" },
-  { key: "none", label: "No creative yet", color: "var(--line-2)" },
+  { key: "none", label: "Hidden by Meta", color: "var(--line-2)" },
 ];
 
 export function MixBar({ mix }: { mix: FormatMix }) {
@@ -339,7 +339,7 @@ export function AdCard({
           {hasImage ? (
             <AdFrame
               src={ad.thumb}
-              adArchiveId={ad.adArchiveId}
+              adArchiveId={ad.thumbFrom ?? ad.adArchiveId}
               style={{
                 position: "absolute",
                 inset: 0,
@@ -365,7 +365,7 @@ export function AdCard({
               }}
             >
               <span style={{ display: "-webkit-box", WebkitLineClamp: 7, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{headline}</span>
-              <span style={{ font: "400 12px var(--font-ui)", color: "var(--ink-2)" }}>{ad.mediaType === "none" ? "No creative captured yet" : mediaLabel(ad.mediaType)}</span>
+              <span style={{ font: "400 12px var(--font-ui)", color: "var(--ink-2)" }}>{ad.mediaType === "none" ? "Meta hides this ad unless you're logged in" : mediaLabel(ad.mediaType)}</span>
             </span>
           )}
         </span>

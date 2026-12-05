@@ -47,6 +47,8 @@ export interface CompetitorAdRow {
   display_name: string | null;
   /** Meta page id of the account the ad runs as (filled from Nov 5). */
   display_page_id?: string | null;
+  /** Set by borrowFromCopies: the copy of this ad whose frame and video it shows. */
+  thumb_from?: string | null;
   is_partnership: boolean | null;
   impressions_rank: number | null;
   rank_prev: number | null;
@@ -219,8 +221,47 @@ export interface AdView {
   /** Live ads of this brand using the same creative (video file, Meta asset id or collation). */
   copies: number;
   creativeKey: string | null;
+  /** When the frame and video come from another copy of this ad: that copy's id. */
+  thumbFrom: string | null;
   confidence: { met: number; of: number; signals: { key: string; label: string; met: boolean }[] };
   buckets: Bucket[];
+}
+
+/** A row that can lend its creative to a copy of itself. */
+export type CreativeDonor = Pick<
+  CompetitorAdRow,
+  "ad_archive_id" | "page_id" | "collation_id" | "thumbnail_url" | "video_archive_url" | "video_duration_s" | "media_type"
+> & { last_seen_at: string | null };
+
+/**
+ * Since Nov 21 Meta hides most of MeAgain's new ads from logged-out viewers
+ * (the Ad Library's gated_type LOGGED_OUT), so the scrape gets their text but
+ * no video or image. Meta's collation group holds copies of the same creative,
+ * so a blank ad shows the frame and video of a copy on the same page that was
+ * captured. The newest capture wins. Rows that already have a frame, or have
+ * no copy with one, come back unchanged.
+ */
+export function borrowFromCopies<T extends CompetitorAdRow>(rows: T[], donors: CreativeDonor[]): T[] {
+  const best = new Map<string, CreativeDonor>();
+  for (const d of donors) {
+    if (!d.collation_id || !d.thumbnail_url) continue;
+    const k = `${d.page_id}|${d.collation_id}`;
+    const cur = best.get(k);
+    if (!cur || (d.last_seen_at ?? "") > (cur.last_seen_at ?? "")) best.set(k, d);
+  }
+  return rows.map((r) => {
+    if (r.thumbnail_url || !r.collation_id) return r;
+    const d = best.get(`${r.page_id}|${r.collation_id}`);
+    if (!d || d.ad_archive_id === r.ad_archive_id) return r;
+    return {
+      ...r,
+      thumbnail_url: d.thumbnail_url,
+      video_archive_url: r.video_archive_url ?? d.video_archive_url,
+      video_duration_s: r.video_duration_s ?? d.video_duration_s,
+      media_type: mediaKind(r.media_type) === "none" ? d.media_type : r.media_type,
+      thumb_from: d.ad_archive_id,
+    };
+  });
 }
 
 export function mediaKind(t: string | null | undefined): AdView["mediaType"] {
@@ -338,6 +379,7 @@ export function buildAdViews(
       rankPeak: r.rank_peak,
       copies,
       creativeKey: key,
+      thumbFrom: r.thumb_from ?? null,
       confidence: { met: signals.filter((s) => s.met).length, of: signals.length, signals },
       buckets,
     };
