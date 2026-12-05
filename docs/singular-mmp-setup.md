@@ -289,3 +289,23 @@ user-level-data FAQ still states Meta self-attributing installs are marked
 Unattributed. The answer decides whether our trial number is a real count or a
 lower bound, and it is what the dashboard's honesty disclaimer must say. Get it
 in writing before building UA decisions on it.
+
+## Internal BI postbacks → `attr_singular_installs` (added 2026-12-05, PR #97)
+
+Singular support (ticket 193876, 2026-12-04): the on-device attribution callback is Growth-plan
+only and never covers SANs (Facebook), so the per-install route for the app's no-trial paywall is
+an **Internal BI postback**: Attribution > Partner Configuration > Internal BI, one POST URL,
+installs only, on our Starter plan, sent a few minutes after attribution, retried on 5xx at
+1/5/15/30/60 min.
+
+- URL: `https://go.dreamme.life/api/attr/singular?key=<SINGULAR_BI_KEY>`; the app reads its row
+  via `GET /api/attr/lookup?idfv=` (Bearer `ATTR_LOOKUP_TOKEN`, same value as the app's
+  `EXPO_PUBLIC_ATTR_TOKEN`; its own var so it does not enable `/api/attr/install` / Phase B). Rows keyed by upper-case IDFV; Android
+  (no IDFV) and re-engagements are skipped with a 200. Meta ids exceed 2^53 and are kept as
+  strings.
+- **Open, same as the question above:** support said "Facebook-specific fields require the BI
+  endpoint to be allowlisted". The docs restrict only the `fb_*` campaign / ad set / ad fields,
+  but the user-level FAQ still says Meta installs are marked Unattributed. The app decides on
+  `network` alone, so after setup count rows by `network` for a week; ask Singular to allowlist
+  only if Meta installs arrive as `Unattributed`. Until then those installs are control.
+- App side: draft davngu28/DreamMe#108 (`eligibility: "postback"` in the `paid_ua_notrial` row).

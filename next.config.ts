@@ -4,13 +4,15 @@ import type { NextConfig } from "next";
  * go.dreamme.life points at this project (attribution moved from outlier,
  * 2026-11-16). On that host only the public attribution paths answer: the ad
  * link, its beacon, invite links and their preview picture, the app's install
- * ping, and the crons (which check CRON_SECRET). Everything else, the
+ * ping, Singular's Internal BI postbacks and the app's lookup of them
+ * (/api/attr/singular, /api/attr/lookup), and the crons (which check
+ * CRON_SECRET). Everything else, the
  * dashboard included, redirects to dreamme.life. Pattern tested in
  * tests/attr-host-guard.test.ts.
  */
 export const ATTR_HOST = "go.dreamme.life";
 export const ATTR_HOST_GUARD_SOURCE =
-  "/:path((?!l$|l/b$|i$|i/[^/]+$|invite-preview\\.png$|api/attr/install$|api/cron/attr-(?:match|capi)$).*)";
+  "/:path((?!l$|l/b$|i$|i/[^/]+$|invite-preview\\.png$|api/attr/(?:install|singular|lookup)$|api/cron/attr-(?:match|capi)$).*)";
 
 const nextConfig: NextConfig = {
   images: {
