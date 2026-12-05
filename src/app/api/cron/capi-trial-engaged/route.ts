@@ -10,7 +10,8 @@
  * 2026-08-27 sizing over 60d: 64.9% engage <4h ≈ 180/wk).
  *
  * Dedupe: capi_trial_engaged_log, one decision per original_transaction_id.
- * Trials younger than 4h that haven't engaged yet are left undecided so a
+ * Trials younger than 4h that haven't engaged yet (or engaged but have no
+ * email yet: guest accounts) are left undecided so a
  * later tick can still qualify them; after 4h they're closed out terminally.
  *
  * Matching: SHA-256 hashed email (CAPI user_data.em) — works regardless of
@@ -252,7 +253,14 @@ async function handleGET(req: Request) {
     }
     const email = emailOf.get(userId);
     if (!email) {
-      toClose.push({ ...logRow(t), status: "no_email", engaged_at: new Date(eng).toISOString() });
+      // Guest accounts (Supabase anonymous sign-in, app flag deferred_sign_in)
+      // have no email until they save the account with Apple/Google. Keep the
+      // trial open until the 4h window ends so someone who engages first and
+      // saves a few minutes later still counts; event_time stays the
+      // engagement time. Only close as no_email once the window is over.
+      if (windowClosed)
+        toClose.push({ ...logRow(t), status: "no_email", engaged_at: new Date(eng).toISOString() });
+      else stillOpen++;
       continue;
     }
     toSend.push({ t, engagedAt: eng, email });
