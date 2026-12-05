@@ -31,6 +31,7 @@ function view(over: Partial<AdView> & { id: string }): AdView {
     rankPeak: null,
     copies: 1,
     creativeKey: null,
+    thumbFrom: null,
     confidence: { met: 0, of: 0, signals: [] },
     buckets: [],
     ...over,

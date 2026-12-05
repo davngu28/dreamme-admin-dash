@@ -152,11 +152,20 @@ export function AdDrawer({
         <img src={ad.thumb} alt="" style={{ display: "block", maxWidth: "100%", maxHeight: isMobile ? 440 : "calc(100vh - 260px)", objectFit: "contain" }} />
       ) : (
         <div style={{ padding: "48px 18px", font: "400 13px/1.5 var(--font-ui)", color: "var(--ink-2)", textAlign: "center" }}>
-          No creative captured yet. Meta often shows none on an ad&apos;s first day; the next scrape usually fills it in.
+          Meta shows this ad&apos;s video or image only to people logged in to Facebook, so the scrape got its text but not the creative.{" "}
+          <a href={ad.adLibraryUrl} target="_blank" rel="noreferrer" style={{ color: "var(--accent)" }}>
+            Open it in the Ad Library
+          </a>
+          .
         </div>
       )}
     </div>
   );
+  const borrowed = ad.thumbFrom ? (
+    <p style={{ margin: "8px 0 0", font: "400 12.5px/1.45 var(--font-ui)", color: "var(--ink-2)" }}>
+      Meta hides this ad from logged-out viewers, so this is the creative of a copy of it (Meta groups them together).
+    </p>
+  ) : null;
 
   const actions = (
     <>
@@ -360,6 +369,7 @@ export function AdDrawer({
         {stacked ? (
           <div style={{ marginTop: 14, maxWidth: isMobile ? undefined : 560 }}>
             {creative}
+            {borrowed}
             {actions}
             <div style={{ marginTop: 22 }}>{info}</div>
           </div>
@@ -367,6 +377,7 @@ export function AdDrawer({
           <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 340px) minmax(0, 1fr)", gap: 30, marginTop: 18, alignItems: "start" }}>
             <div style={{ position: "sticky", top: 0 }}>
               {creative}
+              {borrowed}
               {actions}
             </div>
             <div style={{ minWidth: 0 }}>{info}</div>
