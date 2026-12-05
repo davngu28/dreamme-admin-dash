@@ -104,6 +104,13 @@ describe("POST /api/attr/singular", () => {
     expect(calls[0].body).toMatchObject({ campaign_name: "C", adset_id: "9", ad_name: "A" });
   });
 
+  it("a network-only Facebook postback (no allowlist, no fb_* / tracker_* fields) is still stored as Facebook", async () => {
+    const calls = stubSupabase();
+    const res = await postback(JSON.stringify({ idfv: IDFV, network: "Facebook", is_organic: 0 }));
+    expect(res.status).toBe(200);
+    expect(calls[0].body).toMatchObject({ idfv: IDFV, network: "Facebook", is_organic: false, campaign_id: null, adset_id: null, ad_id: null });
+  });
+
   it("stores an organic install too (the app needs a definite answer)", async () => {
     const calls = stubSupabase();
     const res = await postback(JSON.stringify({ idfv: IDFV, network: "Organic", is_organic: 1 }));
@@ -145,6 +152,11 @@ describe("GET /api/attr/lookup", () => {
   it("found → network and the Meta campaign / ad set / ad", async () => {
     stubSupabase({ rows: [{ network: "Facebook", is_organic: false, campaign_name: "Scaling US", ad_name: "Sushi hook v3" }] });
     expect(await (await lookup(IDFV)).json()).toMatchObject({ status: "found", network: "Facebook", ad_name: "Sushi hook v3" });
+  });
+
+  it("found with only the network (no campaign fields) still answers found", async () => {
+    stubSupabase({ rows: [{ network: "Facebook", is_organic: false, campaign_name: null, ad_name: null }] });
+    expect(await (await lookup(IDFV)).json()).toMatchObject({ status: "found", network: "Facebook" });
   });
 
   it("wrong token → 401, bad idfv → 400, unconfigured → 503", async () => {
