@@ -16,7 +16,8 @@
  * still running count, not just launches), and only once we've
  * tracked the brand for BASELINE_DAYS (Shotsy's first scrape on 2026-11-22
  * made every format look new). On MeAgain's history since July this would
- * have fired twice: comment_response (Aug 18) and post_it (Nov 7).
+ * have fired three times: letter_text (Aug 11), comment_response (Aug 18)
+ * and post_it (Nov 7).
  */
 import type { UrgentAlert } from "@/lib/overview-alerts";
 import { sbCount, sbGet } from "@/lib/revenue-plan/db";
