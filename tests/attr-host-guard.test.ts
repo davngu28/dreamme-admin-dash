@@ -13,13 +13,13 @@ const redirected = (path: string) => match(path) !== false;
 
 describe("go.dreamme.life host guard", () => {
   it("lets the public attribution paths through", () => {
-    for (const p of ["/l", "/l/b", "/i", "/i/k7m2qpz", "/invite-preview.png", "/api/attr/install", "/api/cron/attr-match", "/api/cron/attr-capi"]) {
+    for (const p of ["/l", "/l/b", "/i", "/i/k7m2qpz", "/invite-preview.png", "/api/attr/install", "/api/attr/singular", "/api/attr/lookup", "/api/cron/attr-match", "/api/cron/attr-capi"]) {
       expect(redirected(p), p).toBe(false);
     }
   });
 
   it("sends everything else, the dashboard included, to dreamme.life", () => {
-    for (const p of ["/", "/creatives", "/api/roadmap", "/api/experiments", "/api/auth/google/start", "/api/cron/attr-capi-x", "/l/bb", "/i/a/b", "/api/attr/overview", "/skan"]) {
+    for (const p of ["/", "/creatives", "/api/roadmap", "/api/experiments", "/api/auth/google/start", "/api/cron/attr-capi-x", "/l/bb", "/i/a/b", "/api/attr/overview", "/api/attr/singularx", "/api/attr/lookup/x", "/skan"]) {
       expect(redirected(p), p).toBe(true);
     }
   });
