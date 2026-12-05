@@ -4,6 +4,8 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "DreamMe — Internal",
   description: "Private dashboard for the DreamMe team.",
+  // Name under the iPhone Home Screen icon (icon files: src/app/icon.png, src/app/apple-icon.png).
+  appleWebApp: { title: "DAD" },
 };
 
 export const viewport: Viewport = {
