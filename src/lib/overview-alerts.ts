@@ -19,6 +19,7 @@ import type { OpsCheck } from "@/lib/overview";
 import type { PaidDaily } from "@/lib/overview-paid";
 import { experimentUrgents, type ExperimentsSection } from "@/lib/overview-experiments";
 import { loadScrapeHealthAlerts } from "@/lib/overview-scrape-health";
+import { loadNewFormatAlerts } from "@/lib/overview-competitor-formats";
 
 const API_VERSION = process.env.META_API_VERSION ?? "v22.0";
 
@@ -408,7 +409,7 @@ export async function collectUrgentAlerts(base: {
   const since48h = new Date(now.getTime() - 48 * 3_600_000).toISOString();
   const since3d = new Date(now.getTime() - 3 * 86_400_000).toISOString();
 
-  const [meta, conn, marketing, support, reviews, scrape] = await Promise.all([
+  const [meta, conn, marketing, support, reviews, scrape, formats] = await Promise.all([
     metaChecks(),
     settle(getActiveConnection()),
     settle(
@@ -432,6 +433,8 @@ export async function collectUrgentAlerts(base: {
     // Competitor ad scrape (lib/overview-scrape-health.ts): stale, empty,
     // or ads saved with no creative.
     settle(loadScrapeHealthAlerts(now)),
+    // MeAgain / Shotsy starting a format they haven't run in 90 days.
+    settle(loadNewFormatAlerts(now)),
   ]);
 
   const extraErrors: string[] = [];
@@ -439,6 +442,7 @@ export async function collectUrgentAlerts(base: {
   if (support.error) extraErrors.push(`support urgency: ${support.error}`);
   if (reviews.error) extraErrors.push(`store reviews: ${reviews.error}`);
   if (scrape.error) extraErrors.push(`competitor scrape check: ${scrape.error}`);
+  if (formats.error) extraErrors.push(`competitor format check: ${formats.error}`);
 
   const built = buildUrgentAlerts({
     now,
@@ -461,6 +465,6 @@ export async function collectUrgentAlerts(base: {
       .filter(({ a }) => a.urgent)
       .map(({ r, a }) => ({ store: r.store, rating: r.rating, reasons: a.reasons, reviewedAt: r.reviewed_at })),
   });
-  const all = [...built, ...(scrape.value ?? []), ...(base.errorAlerts ?? [])];
+  const all = [...built, ...(scrape.value ?? []), ...(formats.value ?? []), ...(base.errorAlerts ?? [])];
   return all.sort((a, b) => (a.level === b.level ? 0 : a.level === "critical" ? -1 : 1));
 }
