@@ -64,7 +64,8 @@ beforeEach(() => {
   vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", SUPABASE);
   vi.stubEnv("DM_INTERNAL_SUPABASE_SERVICE_ROLE_KEY", "service-role");
   vi.stubEnv("SINGULAR_BI_KEY", KEY);
-  vi.stubEnv("ATTR_SDK_TOKEN", TOKEN);
+  vi.stubEnv("ATTR_LOOKUP_TOKEN", TOKEN);
+  vi.stubEnv("ATTR_SDK_TOKEN", "");
 });
 
 afterEach(() => {
@@ -164,7 +165,7 @@ describe("GET /api/attr/lookup", () => {
     expect((await lookup(IDFV, "nope")).status).toBe(401);
     expect((await lookup("not-an-idfv")).status).toBe(400);
     expect((await lookup(null)).status).toBe(400);
-    vi.stubEnv("ATTR_SDK_TOKEN", "");
+    vi.stubEnv("ATTR_LOOKUP_TOKEN", "");
     vi.resetModules();
     expect((await lookup(IDFV)).status).toBe(503);
   });

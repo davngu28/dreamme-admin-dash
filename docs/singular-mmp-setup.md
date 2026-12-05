@@ -299,8 +299,8 @@ installs only, on our Starter plan, sent a few minutes after attribution, retrie
 1/5/15/30/60 min.
 
 - URL: `https://go.dreamme.life/api/attr/singular?key=<SINGULAR_BI_KEY>`; the app reads its row
-  via `GET /api/attr/lookup?idfv=` (Bearer `ATTR_SDK_TOKEN`; setting that also enables this
-  project's `/api/attr/install`, the Phase B cutover). Rows keyed by upper-case IDFV; Android
+  via `GET /api/attr/lookup?idfv=` (Bearer `ATTR_LOOKUP_TOKEN`, same value as the app's
+  `EXPO_PUBLIC_ATTR_TOKEN`; its own var so it does not enable `/api/attr/install` / Phase B). Rows keyed by upper-case IDFV; Android
   (no IDFV) and re-engagements are skipped with a 200. Meta ids exceed 2^53 and are kept as
   strings.
 - **Open, same as the question above:** support said "Facebook-specific fields require the BI

@@ -1,7 +1,10 @@
 /**
  * The DreamMe app asks: has Singular told us where this install came from?
- * GET /api/attr/lookup?idfv=<IDFV>, Authorization: Bearer ATTR_SDK_TOKEN
- * (the install ping's token: shipped in the app, abuse-limiting, not secret).
+ * GET /api/attr/lookup?idfv=<IDFV>, Authorization: Bearer ATTR_LOOKUP_TOKEN
+ * Set ATTR_LOOKUP_TOKEN to the same value as the app's EXPO_PUBLIC_ATTR_TOKEN
+ * (shipped in the app, abuse-limiting, not secret). Its own env var so that
+ * turning the lookup on does not also turn on this project's /api/attr/install
+ * (ATTR_SDK_TOKEN, the outlier → DAD Phase B cutover).
  *
  * Always 200 with { status: "pending" } until the postback has landed, then
  * { status: "found", network, campaign_*, adset_*, ad_*, publisher_site }.
@@ -16,7 +19,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 15;
 
 export async function GET(req: Request) {
-  const token = process.env.ATTR_SDK_TOKEN ?? "";
+  const token = process.env.ATTR_LOOKUP_TOKEN ?? "";
   if (!token) return NextResponse.json({ error: "attribution lookup not configured" }, { status: 503 });
   const presented = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ?? "";
   if (!constEq(presented, token)) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
