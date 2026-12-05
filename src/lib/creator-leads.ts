@@ -1,13 +1,16 @@
 /**
  * Creators tab storage: public.ugc_creator_leads (migration 0137).
- * Instagram GLP-1 creators (1K-10K followers) to recruit for paid UGC.
+ * Instagram and TikTok GLP-1 creators (1K-10K followers) to recruit for paid UGC.
  * Loaded from DreamMe\Claude tools\glp1-ig-creators; status/notes edited here.
  */
 
 export const LEAD_STATUSES = ["new", "contacted", "replied", "interested", "signed", "passed"] as const;
 export type LeadStatus = (typeof LEAD_STATUSES)[number];
 
+export type Platform = "instagram" | "tiktok";
+
 export interface CreatorLead {
+  platform: Platform;
   handle: string;
   profile_url: string;
   name: string | null;
@@ -61,7 +64,7 @@ export async function listCreatorLeads(): Promise<CreatorLead[]> {
   }
 }
 
-export async function updateCreatorLead(handle: string, patch: { status?: LeadStatus; notes?: string | null }): Promise<void> {
+export async function updateCreatorLead(platform: Platform, handle: string, patch: { status?: LeadStatus; notes?: string | null }): Promise<void> {
   const body: Record<string, unknown> = {};
   if (patch.status !== undefined) {
     if (!LEAD_STATUSES.includes(patch.status)) throw new Error(`bad status ${patch.status}`);
@@ -70,7 +73,8 @@ export async function updateCreatorLead(handle: string, patch: { status?: LeadSt
   }
   if (patch.notes !== undefined) body.notes = patch.notes ? String(patch.notes).slice(0, 2000) : null;
   if (!Object.keys(body).length) return;
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/ugc_creator_leads?handle=eq.${encodeURIComponent(handle)}`, {
+  if (platform !== "instagram" && platform !== "tiktok") throw new Error(`bad platform ${platform}`);
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/ugc_creator_leads?platform=eq.${encodeURIComponent(platform)}&handle=eq.${encodeURIComponent(handle)}`, {
     method: "PATCH",
     headers: { ...sbHeaders(), Prefer: "return=minimal" },
     body: JSON.stringify(body),

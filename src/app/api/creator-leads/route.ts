@@ -1,8 +1,8 @@
 /**
  * Creators tab (src/lib/creator-leads.ts).
  *
- * GET   — every Instagram GLP-1 creator lead, best UGC fit first.
- * PATCH — { handle, status?, notes? } updates outreach status / notes.
+ * GET   — every Instagram/TikTok GLP-1 creator lead, best UGC fit first.
+ * PATCH — { platform, handle, status?, notes? } updates outreach status / notes.
  */
 import { NextResponse } from "next/server";
 import { checkAdminAuth } from "@/lib/auth-ingest";
@@ -36,9 +36,9 @@ export async function PATCH(req: Request) {
   const bad = guard(req);
   if (bad) return bad;
   try {
-    const b = (await req.json()) as { handle?: string; status?: string; notes?: string | null };
+    const b = (await req.json()) as { platform?: string; handle?: string; status?: string; notes?: string | null };
     if (!b.handle) return NextResponse.json({ ok: false, error: "handle required" }, { status: 400 });
-    await updateCreatorLead(b.handle, { status: b.status as never, notes: b.notes });
+    await updateCreatorLead((b.platform ?? "instagram") as never, b.handle, { status: b.status as never, notes: b.notes });
     return NextResponse.json({ ok: true });
   } catch (e) {
     return fail(e);

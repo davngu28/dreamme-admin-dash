@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Creators tab: Instagram accounts (1K-10K followers) that post GLP-1 content,
+ * Creators tab: Instagram and TikTok accounts (1K-10K followers) that post GLP-1 content,
  * to recruit for paid UGC. Found with Lightreel + ScrapeCreators Reels search,
  * every profile checked with ScrapeCreators (DreamMe\Claude tools\glp1-ig-creators).
  * Status and notes are the outreach tracker; everything else is from the last check.
@@ -11,9 +11,11 @@ import * as React from "react";
 import { PageHeader } from "./Shell";
 import { useToast } from "./ui";
 import { CategoryTag, ErrorBanner, FilterPill, InfoWell, StatStrip, thStyle } from "./porcelain";
-import { LEAD_STATUSES, type CreatorLead, type LeadStatus } from "@/lib/creator-leads";
+import { LEAD_STATUSES, type CreatorLead, type LeadStatus, type Platform } from "@/lib/creator-leads";
 
 type TypeFilter = "all" | "personal" | "pro";
+type PlatformFilter = "all" | Platform;
+const keyOf = (l: CreatorLead) => `${l.platform}:${l.handle}`;
 type FocusFilter = "all" | "core" | "regular" | "occasional";
 type Sort = "score" | "followers" | "recent" | "engagement";
 
@@ -49,6 +51,7 @@ function Row({ r, onChange }: { r: CreatorLead; onChange: (patch: { status?: Lea
         <a href={r.profile_url} target="_blank" rel="noreferrer" style={{ font: "600 13px var(--font-ui)", color: "var(--accent)", textDecoration: "none" }}>
           @{r.handle}
         </a>
+        <span style={{ marginLeft: 6, font: "500 11px var(--font-ui)", color: "var(--ink-3)" }}>{r.platform === "tiktok" ? "TikTok" : "Instagram"}</span>
         <div style={{ color: "var(--ink-3)", font: "400 12px var(--font-ui)", marginTop: 2 }}>{r.name}</div>
         <div title={r.bio ?? ""} style={{ color: "var(--ink-3)", font: "400 11.5px/1.4 var(--font-ui)", marginTop: 4, maxWidth: 270, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
           {r.summary || r.bio}
@@ -107,6 +110,7 @@ export function CreatorLeads() {
   const [leads, setLeads] = React.useState<CreatorLead[] | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [type, setType] = React.useState<TypeFilter>("all");
+  const [platform, setPlatform] = React.useState<PlatformFilter>("all");
   const [focus, setFocus] = React.useState<FocusFilter>("all");
   const [status, setStatus] = React.useState<LeadStatus | "all">("all");
   const [emailOnly, setEmailOnly] = React.useState(false);
@@ -128,9 +132,10 @@ export function CreatorLeads() {
     })();
   }, []);
 
-  const update = async (handle: string, patch: { status?: LeadStatus; notes?: string }) => {
-    setLeads((ls) => ls && ls.map((l) => (l.handle === handle ? { ...l, ...patch } : l)));
-    const res = await fetch("/api/creator-leads", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ handle, ...patch }) });
+  const update = async (lead: CreatorLead, patch: { status?: LeadStatus; notes?: string }) => {
+    const { platform: p, handle } = lead;
+    setLeads((ls) => ls && ls.map((l) => (keyOf(l) === keyOf(lead) ? { ...l, ...patch } : l)));
+    const res = await fetch("/api/creator-leads", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ platform: p, handle, ...patch }) });
     const j = await res.json().catch(() => ({}));
     if (!j.ok) toast(`Couldn't save @${handle}: ${j.error ?? res.status}`);
   };
@@ -140,6 +145,7 @@ export function CreatorLeads() {
     const needle = q.trim().toLowerCase();
     const out = all.filter(
       (l) =>
+        (platform === "all" || l.platform === platform) &&
         (type === "all" || l.type === type) &&
         (focus === "all" || l.glp1_focus === focus) &&
         (status === "all" || l.status === status) &&
@@ -154,7 +160,7 @@ export function CreatorLeads() {
       engagement: (l) => l.engagement_rate_pct ?? 0,
     };
     return [...out].sort((a, b) => key[sort](b) - key[sort](a));
-  }, [all, type, focus, status, emailOnly, naOnly, q, sort]);
+  }, [all, platform, type, focus, status, emailOnly, naOnly, q, sort]);
 
   const count = (f: (l: CreatorLead) => boolean) => all.filter(f).length;
 
@@ -163,7 +169,7 @@ export function CreatorLeads() {
       <PageHeader
         eyebrow="Growth"
         title="Creators"
-        subtitle="Instagram accounts with 1K-10K followers that post GLP-1 content, ranked for paid UGC"
+        subtitle="Instagram and TikTok accounts with 1K-10K followers that post GLP-1 content, ranked for paid UGC"
       />
       {error && <ErrorBanner>{error}</ErrorBanner>}
       {leads && (
@@ -180,6 +186,10 @@ export function CreatorLeads() {
             ]}
           />
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", margin: "18px 0 10px" }}>
+            {(["all", "instagram", "tiktok"] as PlatformFilter[]).map((p) => (
+              <FilterPill key={p} label={p === "all" ? "Both platforms" : p === "tiktok" ? "TikTok" : "Instagram"} count={p === "all" ? undefined : count((l) => l.platform === p)} selected={platform === p} onClick={() => setPlatform(p)} />
+            ))}
+            <span style={{ width: 1, height: 20, background: "var(--line)" }} />
             {(["all", "personal", "pro"] as TypeFilter[]).map((t) => (
               <FilterPill key={t} label={t === "all" ? "Everyone" : t === "pro" ? "Pros" : "Personal"} selected={type === t} onClick={() => setType(t)} />
             ))}
@@ -222,7 +232,7 @@ export function CreatorLeads() {
                   <th style={thStyle("right")}>Followers</th>
                   <th style={thStyle("left")}>Who</th>
                   <th style={thStyle("left")}>GLP-1 focus</th>
-                  <th style={thStyle("right")}>Reels</th>
+                  <th style={thStyle("right")}>Video</th>
                   <th style={thStyle("right")}>Eng.</th>
                   <th style={thStyle("left")}>Last post</th>
                   <th style={thStyle("left")}>Contact</th>
@@ -230,12 +240,12 @@ export function CreatorLeads() {
                 </tr>
               </thead>
               <tbody>
-                {shown.map((r) => <Row key={r.handle} r={r} onChange={(p) => update(r.handle, p)} />)}
+                {shown.map((r) => <Row key={keyOf(r)} r={r} onChange={(p) => update(r, p)} />)}
               </tbody>
             </table>
           </div>
           <InfoWell style={{ marginTop: 14 }}>
-            Fit score (0-100) is for paid UGC: share of posts that are Reels (on camera), posted in the last 30 days, how much of their feed is GLP-1,
+            Fit score (0-100) is for paid UGC: share of posts that are videos (on camera), posted in the last 30 days, how much of their feed is GLP-1,
             engagement rate, a public email, and personal journeys slightly ahead of pros. GLP-1 focus counts GLP-1 posts in their last 12.
             Numbers are from the last profile check, not live.
           </InfoWell>

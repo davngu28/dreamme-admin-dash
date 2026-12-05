@@ -89,7 +89,7 @@ export const NAV_ITEMS: NavItem[] = [
   { id: "trial-emails", label: "Trial Emails", icon: "Send", status: "live", desc: "Day-0 and day-1 trialist emails, half held back", adminOnly: true },
   { id: "creatives", label: "Creatives", icon: "Image", status: "live", desc: "Meta ad performance + qualified CPA", adminOnly: true },
   // adminOnly: creator contact details.
-  { id: "creator-leads", label: "Creators", icon: "UserOutline", status: "live", desc: "Instagram GLP-1 creators (1K-10K) to recruit for paid UGC", adminOnly: true },
+  { id: "creator-leads", label: "Creators", icon: "UserOutline", status: "live", desc: "Instagram + TikTok GLP-1 creators (1K-10K) to recruit for paid UGC", adminOnly: true },
   { id: "roadmap", label: "Roadmap", icon: "Grid", status: "live", desc: "What we're building now, next and later", adminOnly: true, group: "Product" },
   { id: "requests", label: "Feature Requests", icon: "Flag", status: "live", desc: "User-submitted product asks", adminOnly: true },
   { id: "experiments", label: "Experiments", icon: "Flask", status: "live", desc: "Every test and shipped change: hypothesis, result, decision", adminOnly: true },
