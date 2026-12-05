@@ -39,8 +39,16 @@ describe("buildScrapeHealthAlerts", () => {
     expect(a.id).toBe("scrape:no-media:111");
     expect(a.level).toBe("critical");
     expect(a.title).toBe("120 of 200 live BrandA ads (60%) have no video or image");
-    expect(a.detail).toContain("40 of them came in with the latest scrape");
+    expect(a.detail).toContain("40 of the 120 came in with the latest scrape");
     expect(a.link).toEqual({ tab: "competitor-ads", label: "Competitor ads" });
+  });
+
+  it("says how many the tab fills in from a captured copy", () => {
+    const d = (c: number | null) =>
+      buildScrapeHealthAlerts(NOW, [brand({ live: 200, noMedia: 120, noMediaWithCopy: c })])[0].detail;
+    expect(d(50)).toContain("fills in 50 from a captured copy of the same ad; the other 70 show blank");
+    expect(d(0)).toContain("None has a captured copy");
+    expect(d(null)).not.toContain("captured copy");
   });
 
   it("is a warning under half, and quiet under the floors", () => {

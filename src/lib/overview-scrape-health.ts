@@ -39,6 +39,9 @@ export interface BrandScrapeInput {
   noMedia: number;
   /** Of those, how many first appeared in the latest scrape. */
   noMediaNew: number;
+  /** Of those, how many the Competitor ads tab fills in from a captured copy
+   *  in the same Meta collation group (borrowFromCopies). null = unknown. */
+  noMediaWithCopy?: number | null;
   /** The two newest complete competitor_brand_daily rows, newest first. */
   daily: { day: string; active: number }[];
 }
@@ -72,9 +75,14 @@ export function buildScrapeHealthAlerts(now: Date, brands: BrandScrapeInput[]): 
         level: share >= 0.5 ? "critical" : "warning",
         title: `${b.noMedia} of ${b.live} live ${b.name} ads (${pct(share)}) have no video or image`,
         detail:
-          `The scrape saved them without the creative, so their hooks can't be read here. ` +
+          `The scrape saved them without the creative. ` +
+          (b.noMediaWithCopy != null
+            ? b.noMediaWithCopy > 0
+              ? `The Competitor ads tab fills in ${b.noMediaWithCopy} from a captured copy of the same ad; the other ${b.noMedia - b.noMediaWithCopy} show blank. `
+              : "None has a captured copy to borrow from, so they show blank in the Competitor ads tab. "
+            : "") +
           (b.noMediaNew > 0
-            ? `${b.noMediaNew} of them came in with the latest scrape, so the gap is growing. `
+            ? `${b.noMediaNew} of the ${b.noMedia} came in with the latest scrape, so the gap is growing. `
             : "None came in with the latest scrape. ") +
           `Usually Meta age-gates newer ads for signed-out readers; read them from a signed-in browser.`,
         link: LINK,
@@ -121,6 +129,35 @@ interface BrandRow {
 /** Live ads with no saved creative: Outlier writes media_type 'unknown'. */
 const NO_MEDIA = "is_active=is.true&media_type=eq.unknown";
 
+/** PostgREST returns at most 1,000 rows a request: page until a short page. */
+async function getAll<T>(path: string): Promise<T[]> {
+  const out: T[] = [];
+  for (let offset = 0; offset < 20_000; offset += 1000) {
+    const rows = await sbGet<T[]>("internal", `${path}&limit=1000&offset=${offset}`);
+    out.push(...rows);
+    if (rows.length < 1000) break;
+  }
+  return out;
+}
+
+/** Blank live ads that have a captured copy (same page and collation group,
+ *  with a frame), i.e. the ones the Competitor ads tab can still show. */
+async function countWithCopy(page: string): Promise<number> {
+  const blank = await getAll<{ collation_id: string | null }>(
+    `competitor_ads?select=collation_id&page_id=eq.${page}&${NO_MEDIA}&collation_id=not.is.null&order=id`,
+  );
+  const ids = [...new Set(blank.map((r) => r.collation_id).filter((c): c is string => !!c))];
+  const withCopy = new Set<string>();
+  for (let i = 0; i < ids.length; i += 80) {
+    const list = ids.slice(i, i + 80).map((c) => `"${c.replace(/"/g, "")}"`).join(",");
+    const donors = await getAll<{ collation_id: string }>(
+      `competitor_ads?select=collation_id&page_id=eq.${page}&thumbnail_url=not.is.null&collation_id=in.(${encodeURIComponent(list)})&order=id`,
+    );
+    for (const d of donors) withCopy.add(d.collation_id);
+  }
+  return blank.filter((r) => r.collation_id && withCopy.has(r.collation_id)).length;
+}
+
 export async function loadScrapeHealthAlerts(now = new Date()): Promise<UrgentAlert[]> {
   const brands = await sbGet<BrandRow[]>(
     "internal",
@@ -133,7 +170,7 @@ export async function loadScrapeHealthAlerts(now = new Date()): Promise<UrgentAl
       const newSince = b.last_scraped_at
         ? new Date(Date.parse(b.last_scraped_at) - 12 * 3_600_000).toISOString()
         : null;
-      const [live, noMedia, noMediaNew, daily] = await Promise.all([
+      const [live, noMedia, noMediaNew, daily, noMediaWithCopy] = await Promise.all([
         sbCount("internal", `competitor_ads?select=id&page_id=eq.${page}&is_active=is.true`),
         sbCount("internal", `competitor_ads?select=id&page_id=eq.${page}&${NO_MEDIA}`),
         newSince
@@ -143,6 +180,8 @@ export async function loadScrapeHealthAlerts(now = new Date()): Promise<UrgentAl
           "internal",
           `competitor_brand_daily?select=day,active&page_id=eq.${page}&complete=is.true&order=day.desc&limit=2`,
         ),
+        // Best effort: the alert still stands without the split.
+        countWithCopy(page).catch(() => null),
       ]);
       return {
         pageId: b.page_id,
@@ -151,6 +190,7 @@ export async function loadScrapeHealthAlerts(now = new Date()): Promise<UrgentAl
         live,
         noMedia,
         noMediaNew,
+        noMediaWithCopy,
         daily,
       };
     }),
