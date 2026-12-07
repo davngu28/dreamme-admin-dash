@@ -149,12 +149,27 @@ export function sideshiftStatsRows(
   programNames: Record<string, string>,
   date: string,
 ): Omit<StatsRow, "videos_submitted" | "videos_approved" | "ads_live" | "last_video_at" | "spend_cents" | "impressions" | "views" | "earnings_cents" | "platforms">[] {
-  const by = new Map<string, SsContract[]>();
-  for (const c of contracts) {
-    const key = c.contractorId || `ghost-${c.id}`;
-    const list = by.get(key);
+  // One row per person. A contract made for a tracked handle ("ghost") has no
+  // contractorId, and one person can hold several, so those are grouped by
+  // name; when exactly one signed-up person has that name they are the same
+  // person and share a row.
+  const nameKey = (c: SsContract) => (c.contractorName ?? "").trim().toLowerCase();
+  const add = (m: Map<string, SsContract[]>, k: string, c: SsContract) => {
+    const list = m.get(k);
     if (list) list.push(c);
-    else by.set(key, [c]);
+    else m.set(k, [c]);
+  };
+  const people = new Map<string, SsContract[]>();
+  const ghosts = new Map<string, SsContract[]>();
+  for (const c of contracts) {
+    if (c.contractorId) add(people, c.contractorId, c);
+    else add(ghosts, nameKey(c) || `ghost-${c.id}`, c);
+  }
+  const by = new Map<string, SsContract[]>(people);
+  for (const [name, list] of ghosts) {
+    const same = [...people.entries()].filter(([, cs]) => cs.some((c) => nameKey(c) === name));
+    if (same.length === 1) same[0][1].push(...list);
+    else by.set(`ghost-${list.map((c) => c.id).sort()[0]}`, list);
   }
   return [...by.entries()].map(([contractor, list]) => {
     const programs = [...new Set(list.map((c) => programNames[c.programId ?? ""]).filter(Boolean))];

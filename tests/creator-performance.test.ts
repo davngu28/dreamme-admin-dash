@@ -220,6 +220,19 @@ describe("buildCreators", () => {
     expect(out[0]).toMatchObject({ id: "sideshift:u9", name: "Sam Placeholder", status: "unknown", track: "ugc" });
   });
 
+  it("keeps an unclaimed person in one row when only their newer posts carry a contract id", () => {
+    const out = buildCreators({
+      now: NOW,
+      posts: [post({ handle: "Sam Placeholder", contract_id: "c9", contractor_id: "u9" }), post({ handle: "Sam Placeholder", posted_at: ago(120) })],
+      stats: [],
+      pipeline: [],
+      snapshots: [],
+    });
+    expect(out).toHaveLength(1);
+    expect(out[0].id).toBe("sideshift:u9");
+    expect(out[0].windows.all.videos).toBe(2);
+  });
+
   it("drops creators whose contract ended and who never posted, and never flags an ended one", () => {
     const low = [0, 1, 2].map(() => post({ contract_id: "c1", views: 10 }));
     const out = buildCreators({
@@ -325,6 +338,28 @@ describe("sideshiftStatsRows", () => {
     });
     // Sideshift timestamps are unix seconds; the earliest contract is when they joined.
     expect(rows[0].joined_at).toBe(new Date(1_770_000_000 * 1000).toISOString());
+  });
+
+  it("gives one person with several tracked-handle contracts a single row", () => {
+    const rows = sideshiftStatsRows(
+      [contract({ id: "c7", contractorId: null, status: "expired" }), contract({ id: "c3", contractorId: null, contractorName: "robin example ", status: "expired" })],
+      names,
+      "2026-12-07",
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ creator_id: "sideshift:ghost-c3", status: "ended" });
+    expect([...(rows[0].contract_ids ?? [])].sort()).toEqual(["c3", "c7"]);
+  });
+
+  it("folds a tracked-handle contract into the signed-up person with the same name", () => {
+    const rows = sideshiftStatsRows([contract({}), contract({ id: "c2", contractorId: null, status: "expired" })], names, "2026-12-07");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ creator_id: "sideshift:u1", status: "active", contract_ids: ["c1", "c2"] });
+  });
+
+  it("keeps two signed-up people with the same name apart", () => {
+    const rows = sideshiftStatsRows([contract({}), contract({ id: "c2", contractorId: "u2" }), contract({ id: "c3", contractorId: null })], names, "2026-12-07");
+    expect(rows.map((r) => r.creator_id).sort()).toEqual(["sideshift:ghost-c3", "sideshift:u1", "sideshift:u2"]);
   });
 
   it("marks a person ended when no contract is active, and keys ghost contracts by contract id", () => {

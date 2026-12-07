@@ -33,7 +33,7 @@ const labelStyle: React.CSSProperties = { font: "500 11.5px var(--font-ui)", col
 const figure: React.CSSProperties = { font: "650 16px var(--font-ui)", color: "var(--ink)", fontVariantNumeric: "tabular-nums", letterSpacing: "-0.01em" };
 const small: React.CSSProperties = { font: "500 12px/1.5 var(--font-ui)", color: "var(--ink-3)", fontVariantNumeric: "tabular-nums" };
 
-type Filter = "current" | "flagged" | "ended";
+type Filter = "everyone" | "flagged" | "active";
 
 /** What a paid-ad creator has handed in, as one line. Null when the source gave us nothing to say. */
 function deliveredLine(c: PerfCreator): string | null {
@@ -170,7 +170,6 @@ function CreatorRow({
       style={{
         padding: isMobile ? "14px 16px" : "16px 22px", background: "var(--surface)", borderRadius: 16,
         border: `1px solid ${c.alert ? "var(--warning)" : "var(--line)"}`, boxShadow: "var(--shadow-card)",
-        opacity: c.status === "ended" ? 0.78 : 1,
       }}
     >
       <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : columns, gap: isMobile ? 12 : 16, alignItems: "start" }}>
@@ -276,7 +275,7 @@ export function CreatorPerformance() {
   const [data, setData] = React.useState<CreatorPerformancePayload | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [win, setWin] = React.useState<WindowKey>("d14");
-  const [filter, setFilter] = React.useState<Filter>("current");
+  const [filter, setFilter] = React.useState<Filter>("everyone");
   const [source, setSource] = React.useState("all");
   const isMobile = useIsMobile(1240); // the sidebar takes ~230px, so the column layout needs a wide window
 
@@ -294,10 +293,9 @@ export function CreatorPerformance() {
   }, []);
 
   const all = data?.creators ?? [];
-  const current = all.filter((c) => c.status !== "ended");
-  const ended = all.filter((c) => c.status === "ended");
+  const active = all.filter((c) => c.status === "active");
   const flagged = all.filter((c) => c.alert);
-  const pool = filter === "flagged" ? flagged : filter === "ended" ? ended : current;
+  const pool = filter === "flagged" ? flagged : filter === "active" ? active : all;
   const sources = Array.from(new Set(pool.map((c) => c.source)));
   const shown = pool.filter((c) => source === "all" || c.source === source);
 
@@ -338,9 +336,11 @@ export function CreatorPerformance() {
             </span>
           </div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "0 0 16px" }}>
-            <FilterPill label="Current" count={current.length} selected={filter === "current"} onClick={() => { setFilter("current"); setSource("all"); }} />
+            <FilterPill label="Everyone" count={all.length} selected={filter === "everyone"} onClick={() => { setFilter("everyone"); setSource("all"); }} />
             <FilterPill label="Needs a look" count={flagged.length} attention={flagged.length > 0} selected={filter === "flagged"} onClick={() => { setFilter("flagged"); setSource("all"); }} />
-            {ended.length > 0 && <FilterPill label="Contract ended" count={ended.length} selected={filter === "ended"} onClick={() => { setFilter("ended"); setSource("all"); }} />}
+            {active.length > 0 && active.length < all.length && (
+              <FilterPill label="On a roster now" count={active.length} selected={filter === "active"} onClick={() => { setFilter("active"); setSource("all"); }} />
+            )}
             {sources.length > 1 && <span style={{ width: 1, background: "var(--line)", margin: "0 4px" }} />}
             {sources.length > 1 && sources.map((s) => (
               <FilterPill key={s} label={SOURCE_LABEL[s] ?? s} count={pool.filter((c) => c.source === s).length} selected={source === s} onClick={() => setSource(source === s ? "all" : s)} />
@@ -351,9 +351,7 @@ export function CreatorPerformance() {
             <InfoWell>
               {filter === "flagged"
                 ? `Nobody is flagged. A creator shows up here when they have 3 or more videos from the last ${ALERT_WINDOW_DAYS} days on a platform and every one is under ${VIEW_FLOOR} views.`
-                : filter === "ended"
-                  ? "No creators with an ended contract."
-                  : "No creators yet. Anyone accepted on Sideshift, Trybe or Kora, or posting tracked videos, shows up here."}
+                : "No creators yet. Anyone accepted on Sideshift, Trybe or Kora, or posting tracked videos, shows up here."}
             </InfoWell>
           ) : (
             <>

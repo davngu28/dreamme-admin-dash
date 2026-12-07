@@ -423,8 +423,16 @@ export function buildCreators(input: BuildInput): PerfCreator[] {
   }
 
   // Tracked posts nobody on a roster claims: still listed, status unknown.
+  // Grouped by name, so a person whose older posts have no contract id stays one row.
+  const leftover = new Map<string, PostRow[]>();
   for (const [k, posts] of groups) {
     if (claimed.has(k)) continue;
+    const name = `name:${(posts[0].handle ?? "unknown").trim().toLowerCase()}`;
+    const list = leftover.get(name);
+    if (list) list.push(...posts);
+    else leftover.set(name, [...posts]);
+  }
+  for (const [k, posts] of leftover) {
     const first = posts[0];
     const programs = [...new Set(posts.map((p) => p.program_name).filter(Boolean) as string[])];
     const userId = posts.map((p) => p.contractor_id).find((c) => c && !c.startsWith("ghost-"));
