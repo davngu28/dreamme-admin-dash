@@ -30,9 +30,9 @@ export async function PATCH(req: Request) {
   const bad = guard(req);
   if (bad) return bad;
   try {
-    const b = (await req.json()) as { id?: string; stage?: string; notes?: string | null };
+    const b = (await req.json()) as { id?: string; stage?: string; rating?: number | null; notes?: string | null };
     if (!b.id) return NextResponse.json({ ok: false, error: "id required" }, { status: 400 });
-    await updatePipelineCreator(b.id, { stage: b.stage as Stage | undefined, notes: b.notes });
+    await updatePipelineCreator(b.id, { stage: b.stage as Stage | undefined, rating: b.rating, notes: b.notes });
     return NextResponse.json({ ok: true });
   } catch (e) {
     return fail(e);
