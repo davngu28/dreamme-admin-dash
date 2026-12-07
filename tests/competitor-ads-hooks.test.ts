@@ -30,6 +30,7 @@ function liveAd(over: Partial<AdView> & { id: string }): AdView {
     landing: {} as unknown as AdView["landing"],
     euReach: null,
     rank: { now: null } as AdView["rank"],
+    top20: null,
     storedBucket: null,
     rankPeak: null,
     copies: 1,

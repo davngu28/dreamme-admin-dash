@@ -6,7 +6,7 @@
  */
 
 import * as React from "react";
-import type { AdView, FormatMix } from "@/lib/competitor-ads-tab/logic";
+import type { AdView, FormatMix, Top20Stats } from "@/lib/competitor-ads-tab/logic";
 import { movement } from "@/lib/competitor-ads-tab/filters";
 import { renderUrl, smallThumbUrl } from "@/lib/competitor-ads-tab/thumbs";
 import { Icons } from "../Icons";
@@ -187,7 +187,7 @@ export function MixBar({ mix }: { mix: FormatMix }) {
 
 // ---------------------------------------------------------------- rank line (lower is better, drawn top)
 
-export function RankLine({ points, height = 120 }: { points: { day: string; rank: number }[]; height?: number }) {
+export function RankLine({ points, height = 120, mark = null }: { points: { day: string; rank: number }[]; height?: number; /** A rank to draw a dashed line at, such as 20. */ mark?: number | null }) {
   const boxRef = React.useRef<HTMLDivElement>(null);
   const [width, setWidth] = React.useState(480);
   React.useEffect(() => {
@@ -209,14 +209,16 @@ export function RankLine({ points, height = 120 }: { points: { day: string; rank
   const bottom = Math.max(10, worst);
   const x = (i: number) => padL + (i / (points.length - 1)) * (width - padL - padR);
   const y = (r: number) => padT + ((r - top) / (bottom - top || 1)) * (height - padT - padB);
-  const ticks = [1, Math.round(bottom / 2), bottom];
+  // The marked rank takes the middle tick's place when there is room for its label.
+  const marked = mark != null && y(mark) - y(1) >= 13 && y(bottom) - y(mark) >= 13 ? mark : null;
+  const ticks = [1, marked ?? Math.round(bottom / 2), bottom];
   const d = points.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p.rank).toFixed(1)}`).join(" ");
   return (
     <div ref={boxRef} style={{ position: "relative", height }}>
       <svg width={width} height={height} role="img" aria-label={`Delivery rank by day, from #${points[0].rank} to #${points.at(-1)!.rank}`} style={{ position: "absolute", inset: 0 }}>
         {ticks.map((t) => (
           <g key={t}>
-            <line x1={padL} x2={width - padR} y1={y(t)} y2={y(t)} stroke="var(--chart-grid)" strokeWidth={1} />
+            <line x1={padL} x2={width - padR} y1={y(t)} y2={y(t)} stroke={t === marked ? "var(--ink-3)" : "var(--chart-grid)"} strokeWidth={1} strokeDasharray={t === marked ? "4 4" : undefined} />
             <text x={padL - 6} y={y(t) + 4} textAnchor="end" style={{ font: "400 11px var(--font-ui)", fill: "var(--ink-3)" }}>
               #{t}
             </text>
@@ -285,6 +287,23 @@ export function MoveText({ ad }: { ad: Pick<AdView, "rank" | "runDays"> }) {
   return <span style={{ color }}>{m.text}</span>;
 }
 
+// ---------------------------------------------------------------- top 20, as words
+
+/**
+ * The two top-20 numbers for display. An unknown number says why in a few
+ * words (`to`), with the full reason in `note`.
+ */
+export function top20Text(t: Top20Stats | null): { to: string; known: boolean; days: string; note: string | null } {
+  if (!t) return { to: "—", known: false, days: "—", note: null };
+  const days = t.days == null ? "—" : num(t.days);
+  if (t.daysTo != null) return { to: num(t.daysTo), known: true, days, note: null };
+  if (t.why === "notYet") return { to: "Not yet", known: false, days, note: "Not in the brand's top 20 so far" };
+  if (t.why === "few") return { to: "Too few ads", known: false, days, note: "The brand runs too few ads for a top 20 to mean much" };
+  return t.since
+    ? { to: "Not tracked", known: false, days, note: `Launched before we started tracking on ${shortDay(t.since)}` }
+    : { to: "Not tracked", known: false, days, note: "This page has no daily ranks yet" };
+}
+
 // ---------------------------------------------------------------- ad card
 
 export const daysText = (n: number | null) => (n == null ? null : n === 1 ? "1 day" : `${num(n)} days`);
@@ -317,7 +336,7 @@ export function AdCard({
   const brandInRow = showBrand && !isMobile;
   const hasImage = !!ad.thumb;
   const who = ad.isPartnership ? ad.identity : "Brand page";
-  const meta = [showBrand && !brandInRow ? ad.brand : null, who, daysText(ad.runDays), ad.copies > 1 ? `${ad.copies} copies` : null].filter(Boolean);
+  const meta = [showBrand && !brandInRow ? ad.brand : null, who, daysText(ad.runDays), ad.top20?.daysTo != null ? `top 20 in ${daysText(ad.top20.daysTo)}` : null, ad.copies > 1 ? `${ad.copies} copies` : null].filter(Boolean);
   return (
     <article style={{ minWidth: 0 }} onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
       <button

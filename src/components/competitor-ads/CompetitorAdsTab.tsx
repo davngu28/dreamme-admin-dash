@@ -258,6 +258,7 @@ export function CompetitorAdsTab() {
             <AdsView
               all={data.ads}
               shown={shownAds}
+              brands={data.brands.map((b) => b.name)}
               filter={fullFilter}
               onFilter={updateFilter}
               sort={sort}
