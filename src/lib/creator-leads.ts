@@ -41,6 +41,9 @@ export interface CreatorLead {
   dm_message: string | null;
   dm_video_url: string | null;
   dm_skip_reason: string | null;
+  /** from watching their videos, see lib/creator-grades */
+  grade: string | null;
+  grade_reason: string | null;
   checked_at: string;
 }
 

@@ -12,13 +12,14 @@ import { PageHeader } from "./Shell";
 import { useToast } from "./ui";
 import { CategoryTag, ErrorBanner, FilterPill, InfoWell, Segmented, StatStrip, thStyle } from "./porcelain";
 import { LEAD_STATUSES, type CreatorLead, type LeadStatus, type Platform } from "@/lib/creator-leads";
-import { CreatorMessages, inMessageQueue, type LeadPatch } from "./CreatorMessages";
+import { byGrade } from "@/lib/creator-grades";
+import { CreatorMessages, GradeBadge, inMessageQueue, type LeadPatch } from "./CreatorMessages";
 
 type TypeFilter = "all" | "personal" | "pro";
 type PlatformFilter = "all" | Platform;
 const keyOf = (l: CreatorLead) => `${l.platform}:${l.handle}`;
 type FocusFilter = "all" | "core" | "regular" | "occasional";
-type Sort = "score" | "followers" | "recent" | "engagement";
+type Sort = "score" | "grade" | "followers" | "recent" | "engagement";
 
 const num = (n: number | null) => (n == null ? "–" : n >= 1000 ? `${(n / 1000).toFixed(1)}K` : String(n));
 const pct = (n: number | null) => (n == null ? "–" : `${Math.round(n * 100)}%`);
@@ -48,6 +49,7 @@ function Row({ r, onChange }: { r: CreatorLead; onChange: (patch: { status?: Lea
   return (
     <tr>
       <td style={{ ...td, textAlign: "center" }}><ScoreBadge n={r.ugc_score} /></td>
+      <td title={r.grade_reason ?? undefined} style={{ ...td, textAlign: "center" }}>{r.grade ? <GradeBadge grade={r.grade} /> : "–"}</td>
       <td style={{ ...td, minWidth: 200, maxWidth: 280 }}>
         <a href={r.profile_url} target="_blank" rel="noreferrer" style={{ font: "600 13px var(--font-ui)", color: "var(--accent)", textDecoration: "none" }}>
           @{r.handle}
@@ -169,7 +171,8 @@ export function CreatorLeads() {
         (!naOnly || l.country === "US" || l.country === "CA") &&
         (!needle || [l.handle, l.name, l.bio, l.medications, l.pro_role].some((x) => (x ?? "").toLowerCase().includes(needle))),
     );
-    const key: Record<Sort, (l: CreatorLead) => number> = {
+    if (sort === "grade") return [...out].sort(byGrade);
+    const key: Record<Exclude<Sort, "grade">, (l: CreatorLead) => number> = {
       score: (l) => l.ugc_score ?? 0,
       followers: (l) => l.followers ?? 0,
       recent: (l) => (l.last_post ? Date.parse(l.last_post) : 0),
@@ -218,7 +221,7 @@ export function CreatorLeads() {
                   <FilterPill key={p} label={p === "all" ? "Both platforms" : p === "tiktok" ? "TikTok" : "Instagram"} count={p === "all" ? undefined : count((l) => l.platform === p && inMessageQueue(l))} selected={platform === p} onClick={() => setPlatform(p)} />
                 ))}
               </div>
-              <CreatorMessages leads={all.filter((l) => inMessageQueue(l) && (platform === "all" || l.platform === platform))} total={all} onChange={update} />
+              <CreatorMessages leads={all.filter((l) => inMessageQueue(l) && (platform === "all" || l.platform === platform)).sort(byGrade)} total={all} onChange={update} />
             </>
           ) : (
           <>
@@ -254,6 +257,7 @@ export function CreatorLeads() {
             <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="Sort"
               style={{ font: "500 13px var(--font-ui)", color: "var(--ink)", background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 10, padding: "8px 10px" }}>
               <option value="score">Sort: UGC fit</option>
+              <option value="grade">Sort: grade</option>
               <option value="followers">Sort: followers</option>
               <option value="recent">Sort: last post</option>
               <option value="engagement">Sort: engagement</option>
@@ -265,6 +269,7 @@ export function CreatorLeads() {
               <thead>
                 <tr>
                   <th style={thStyle("center")}>Fit</th>
+                  <th style={thStyle("center")}>Grade</th>
                   <th style={thStyle("left")}>Account</th>
                   <th style={thStyle("right")}>Followers</th>
                   <th style={thStyle("left")}>Who</th>
@@ -283,7 +288,8 @@ export function CreatorLeads() {
           </div>
           <InfoWell style={{ marginTop: 14 }}>
             Fit score (0-100) is for paid UGC: share of posts that are videos (on camera), posted in the last 30 days, how much of their feed is GLP-1,
-            engagement rate, a public email, and personal journeys slightly ahead of pros. GLP-1 focus counts GLP-1 posts in their last 12.
+            engagement rate, a public email, and personal journeys slightly ahead of pros. Grade comes from looking at their videos: talks to camera, uses a GLP-1,
+            fits our audience (X = outside the US, – = not graded yet). GLP-1 focus counts GLP-1 posts in their last 12.
             Numbers are from the last profile check, not live.
           </InfoWell>
           </>
