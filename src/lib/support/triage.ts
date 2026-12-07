@@ -334,6 +334,39 @@ export const BUG_REPORT_GUIDANCE = `"bug_report" is true when the user reports t
 It is false when nothing in the app is malfunctioning: a how-to question ("how do I change my shot day?"), any billing ask (being charged, charged the wrong amount, charged during or after a trial or an offer, a refund that has not arrived, or not knowing how to cancel are billing, never bugs), a paywall or subscription screen doing its job, a complaint about price, content, the number of steps or other design choices, general praise or dislike, and medical questions. "It doesn't work for me" meaning the product did not suit them is false. "The app won't let me ..." about something DreamMe simply does not offer (a second medication, an integration, an option that does not exist) is feature_request, not bug_report; it is a bug only when the thing exists and fails.
 It can be true alongside any classification, and together with feature_request when one message does both (reports a broken thing and asks for a new one).`;
 
+/**
+ * The exit question (Dan, 2026-12-07): refund replies end by asking what we
+ * could improve. "one thing we could improve" never changes, so the answers
+ * can be found by searching sent replies. The same rule is in the Discord
+ * support agent's brief (agent-departments/departments/support.md); change both.
+ */
+export const EXIT_QUESTION =
+  "If you don't mind me asking, what didn't you like about DreamMe, or what's one thing we could improve? Your answers help other GLP-1 users who use DreamMe in the future and I read every reply myself :)";
+
+/**
+ * The model decides first ("exit_reason_given", "ask_exit_question"), and this
+ * enforces it: with a prompt rule alone, a sampled draft still asked someone who
+ * had just said what was wrong. Pure — unit-tested.
+ */
+export function dropExitQuestion(text: string): string {
+  return text
+    .split("\n")
+    .map((line) =>
+      line.includes("one thing we could improve")
+        ? line.replace(/(?:If you don't mind me asking, )?[^.!?\n]*one thing we could improve\?(?: Your answers help[^\n]*?myself(?: :\)|[.!])?)?/, "").trimEnd()
+        : line,
+    )
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+export const EXIT_QUESTION_GUIDANCE = `EXIT QUESTION: decide "ask_exit_question" before writing the drafts. It is true only when the user asks for a refund and none of the exceptions below applies. When it is true, BOTH drafts end (just before the sign-off) with exactly this, in place of the "message me anytime" line:
+"${EXIT_QUESTION}"
+Answer the refund ask fully first. The question is never a condition of getting help, and never comes with a list of reasons or an offer.
+Exceptions, where "ask_exit_question" is false and both drafts use the normal closing line: they already said why they are leaving or what they didn't like, even in half a sentence ("the scanner kept getting meals wrong", "I don't use it", "too expensive"); it is our billing mistake, a double charge, or a failed or past-due charge; they are angry or distressed, or mention a health reason; or it was already asked earlier in the conversation.
+If they are answering the question, thank them briefly and specifically: no pitch, no defending, no promised fix.`;
+
 export async function triageThread(params: {
   subject: string | null;
   fromEmail: string | null;
@@ -385,7 +418,7 @@ Voice rules (strict):
 - Open "Hi <first name>!" and then go straight to the answer, or to what Dan has done. No warm-up sentence.
 - Don't repeat their problem back to them, don't tell them they're right, don't praise them for writing in, and don't guess at the cause of a bug ("this sounds like a calculation bug"): say what you'll check.
 - Short and casual: contractions, everyday words, a mix of short and longer sentences. "&" and ":)" are fine. Usually 2-5 sentences before the sign-off.
-- One thank-you at most. End with one line, in your own words and different in each draft, telling them they can message Dan anytime with any other feedback and that he reads every email himself (e.g. "If you have any other feedback, message me anytime, I read every email myself :)"). That line is the reply's warm closer; don't add another.
+- One thank-you at most. End with one line, in your own words and different in each draft, telling them they can message Dan anytime with any other feedback and that he reads every email himself (e.g. "If you have any other feedback, message me anytime, I read every email myself :)"). That line is the reply's warm closer; don't add another. Refund replies usually end with the exit question below instead.
 - Warm, not bubbly: one or two "!" (or a ":)") per reply. Never on an apology or bad news ("Sorry you were charged twice!" reads as flippant). Apologise once, plainly. No "for any inconvenience".
 - If you need something from them, ask for exactly that in one sentence and say what you'll do with it.
 - Never write any of these, they read as AI: ${AI_TELLS.map((p) => `"${p.trim()}"`).join(", ")}. No rule-of-three lists, no "it's not just X, it's Y", no vague upbeat closer.
@@ -395,14 +428,17 @@ Voice rules (strict):
 - If the user asked a how-to question, answer it concretely.
 - The two drafts should be genuinely different takes (e.g. one very short, one that explains a little more), not paraphrases.
 
+${EXIT_QUESTION_GUIDANCE}
+
 ${FREE_VERSION_GUIDANCE}
 
 Voice examples. Copy the tone and length only: the names and facts in them are made up, never reuse them.
 ${VOICE_EXAMPLES}
 
 Output STRICTLY JSON:
-{"is_spam": boolean, "classification": "refund_request"|"cancel_trial"|"question"|"feedback"|"other", "urgency": "low"|"normal"|"high", "feature_request": boolean, "discount_request": boolean, "bug_report": boolean, "summary": string, "drafts": [string, string]}
+{"is_spam": boolean, "classification": "refund_request"|"cancel_trial"|"question"|"feedback"|"other", "urgency": "low"|"normal"|"high", "feature_request": boolean, "discount_request": boolean, "bug_report": boolean, "summary": string, "exit_reason_given": string, "ask_exit_question": boolean, "drafts": [string, string]}
 "summary" is one line for Dan's queue. If is_spam is true (vendor pitch, newsletter, automated notification, obvious bot), set drafts to [].
+"exit_reason_given" quotes the words where the user says why they want out or what they disliked, or is "" if they gave no reason.
 "feature_request" is true when the user asks for, or their problem clearly points to, something DreamMe could build or change in the app: a new feature, setting, option, integration or piece of content (e.g. "let me edit my shot day", "add a dark mode", "support my medication"). It is false for pure billing, cancel or refund asks, bug reports about something that should already work, and how-to questions where nothing is missing. It can be true alongside any classification.
 ${BUG_REPORT_GUIDANCE}
 "discount_request" is true when the user asks for a discount, a cheaper or more affordable plan, a promo/coupon/offer code, or loyalty/retention pricing, or says the price is the reason they would cancel or not subscribe. It is false for refund asks and for questions about what they were charged. Never invent a discount or code in the drafts: Dan sends codes himself with a button.
@@ -432,6 +468,8 @@ Classify and draft two replies now.`;
     discount_request?: unknown;
     bug_report?: unknown;
     summary?: unknown;
+    ask_exit_question?: unknown;
+    exit_reason_given?: unknown;
     drafts?: unknown;
   };
   const ask = async (extra?: string): Promise<TriageJson> => {
@@ -477,7 +515,12 @@ Classify and draft two replies now.`;
         latestMessage: latestInbound ? messageText(latestInbound.body_text, latestInbound.body_html) : "",
       })
     : [];
-  const drafts = humanized.map((d, i) => cleanDraft(ensurePersonalLine(d, i), i));
+  const askExit =
+    parsed.ask_exit_question === true &&
+    !(typeof parsed.exit_reason_given === "string" && parsed.exit_reason_given.trim());
+  const drafts = humanized.map((d, i) =>
+    cleanDraft(ensurePersonalLine(askExit ? d : dropExitQuestion(d), i), i),
+  );
 
   return {
     triage: {
