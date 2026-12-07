@@ -32,6 +32,20 @@ export interface SourcePost {
   likes: number | null;
   comments: number | null;
   shares: number | null;
+  /**
+   * Whose post it is and what it says (Sideshift only). Written to
+   * social_posts in a separate pass so a failure here can never cost the
+   * daily view snapshot.
+   */
+  detail?: {
+    contractId: string | null;
+    contractorId: string | null;
+    programId: string | null;
+    programName: string | null;
+    accountHandle: string | null;
+    caption: string | null;
+    thumbnailUrl: string | null;
+  };
 }
 
 export interface ViewSource {

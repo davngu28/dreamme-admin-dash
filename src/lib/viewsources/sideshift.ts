@@ -56,6 +56,14 @@ interface SsPost {
   shares: number | null;
   contractorName: string | null;
   uploadedAt: number | null;
+  contractId?: string | null;
+  contractorId?: string | null;
+  programId?: string | null;
+  programName?: string | null;
+  /** The account the post went out on. */
+  creator?: string | null;
+  postPage?: string | null;
+  thumbnail?: string | null;
 }
 
 interface SsPostsPage {
@@ -157,14 +165,22 @@ export const sideshiftSource: ViewSource = {
           // The creator who made it, not an account we run.
           handle: p.contractorName,
           platform,
-          // The list endpoint carries no permalink.
-          postUrl: null,
+          postUrl: p.postPage ?? null,
           postedAt,
           hook: p.title ? p.title.split("\n")[0].trim().slice(0, 300) || null : null,
           views: num(p.views),
           likes: num(p.likes),
           comments: num(p.comments),
           shares: num(p.shares),
+          detail: {
+            contractId: p.contractId ?? null,
+            contractorId: p.contractorId ?? null,
+            programId: p.programId ?? null,
+            programName: p.programName ?? null,
+            accountHandle: p.creator ?? null,
+            caption: p.title ? p.title.slice(0, 2000) : null,
+            thumbnailUrl: p.thumbnail ?? null,
+          },
         });
       }
 
