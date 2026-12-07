@@ -14,7 +14,7 @@ vi.mock("@/lib/anthropic", () => ({
 }));
 
 import { aiTells, factTokens, HUMANIZER_GUIDE, keepsFacts, pickDrafts } from "@/lib/support/humanize";
-import { ensurePersonalLine, hasEnthusiasm, hasPersonalLine, PERSONAL_LINES, triageThread, VOICE_EXAMPLES } from "@/lib/support/triage";
+import { cleanDraft, dropExitQuestion, ensurePersonalLine, EXIT_QUESTION, EXIT_QUESTION_GUIDANCE, hasEnthusiasm, hasPersonalLine, PERSONAL_LINES, triageThread, VOICE_EXAMPLES } from "@/lib/support/triage";
 
 const SIGNOFF = "Dan, co-founder of DreamMe";
 
@@ -173,5 +173,39 @@ ${SIGNOFF}`;
       expect(hasPersonalLine(l)).toBe(true);
       expect(l).not.toMatch(/[—–]/);
     }
+  });
+});
+
+describe("exit question in refund replies", () => {
+  const reply = `Hi Jo, Apple handles this refund: https://reportaproblem.apple.com\n\n${EXIT_QUESTION}\n\nDan, co-founder of DreamMe`;
+
+  it("passes the closing-line and cleanup guards untouched, so nothing is added after it", () => {
+    expect(hasPersonalLine(reply)).toBe(true);
+    expect(cleanDraft(ensurePersonalLine(reply, 0), 0)).toBe(reply);
+    expect(aiTells(EXIT_QUESTION)).toEqual([]);
+  });
+
+  it("is taken out when the user already gave a reason, and the normal closer goes in", async () => {
+    const run = async (extra: object) => {
+      model.answers = [{ classification: "refund_request", summary: "s", drafts: [reply, reply], ...extra }, { drafts: [reply, reply] }];
+      return (await triageThread({ subject: "Refund", fromEmail: "jo@example.com", fromName: "Jo", source: "email", messages: [], userContext: null })).drafts;
+    };
+    expect(await run({ ask_exit_question: true, exit_reason_given: "" })).toEqual([reply, reply]);
+    for (const d of [...(await run({ ask_exit_question: false, exit_reason_given: "" })), ...(await run({ ask_exit_question: true, exit_reason_given: "too expensive" })), ...(await run({}))]) {
+      expect(d).not.toMatch(/one thing we could improve|Your answers help/);
+      expect(d).toContain("https://reportaproblem.apple.com");
+      expect(hasPersonalLine(d)).toBe(true);
+    }
+  });
+
+  it("removing it leaves the rest of the reply alone", () => {
+    expect(dropExitQuestion(reply)).toBe("Hi Jo, Apple handles this refund: https://reportaproblem.apple.com\n\nDan, co-founder of DreamMe");
+    expect(dropExitQuestion("Sorry about that. " + EXIT_QUESTION)).toBe("Sorry about that.");
+    expect(dropExitQuestion(HUMAN)).toBe(HUMAN);
+  });
+
+  it("keeps the phrase the answers are searched by", () => {
+    expect(EXIT_QUESTION).toContain("one thing we could improve");
+    expect(EXIT_QUESTION_GUIDANCE).toContain(EXIT_QUESTION);
   });
 });
