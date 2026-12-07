@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { checkAdminAuth } from "@/lib/auth-ingest";
-import { creativePipelineDbConfigured, listPipelineCreators, updatePipelineCreator, type Stage } from "@/lib/creative-pipeline";
+import { creativePipelineDbConfigured, latestQueueRun, listPipelineCreators, updatePipelineCreator, type Stage } from "@/lib/creative-pipeline";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,7 +20,8 @@ export async function GET(req: Request) {
   const bad = guard(req);
   if (bad) return bad;
   try {
-    return NextResponse.json({ ok: true, creators: await listPipelineCreators() });
+    const [creators, queueRun] = await Promise.all([listPipelineCreators(), latestQueueRun()]);
+    return NextResponse.json({ ok: true, creators, queueRun });
   } catch (e) {
     return fail(e);
   }

@@ -6,43 +6,22 @@
  * default view is today's calls in time order: who they are, where they came
  * from, which program, and a few of their videos that play on hover.
  * Rows are loaded by DreamMe\Claude tools\creative-pipeline; only the rating,
- * verdict and notes are edited here.
+ * verdict and notes are edited here. The Applicants view (CreatorApplicants)
+ * is the graded list of people waiting on an answer.
  */
 
 import * as React from "react";
 import { PageHeader } from "./Shell";
 import { useToast } from "./ui";
-import { CategoryTag, ErrorBanner, FilterPill, InfoWell, Segmented, SourceTag, type Family } from "./porcelain";
+import { ErrorBanner, FilterPill, InfoWell, Segmented } from "./porcelain";
+import { BACKDROP, linkStyle, PLATFORM, ProfileLinks, SOURCE_LABEL, SourceAndProgram, STAGE_LABEL, VerdictBar, VideoTile, viewsLabel, type CreatorPatch } from "./creator-parts";
+import { ApplicantRow, ApplicantsView } from "./CreatorApplicants";
 import { useIsMobile } from "@/lib/useIsMobile";
-import type { CreatorVideo, PipelineCreator, Stage } from "@/lib/creative-pipeline";
+import type { PipelineCreator, Stage } from "@/lib/creative-pipeline";
+import { queueOrder, type QueueRun } from "@/lib/creator-queue";
 
-// Text over video is always light on a dark scrim, in both themes.
-const SCRIM = "linear-gradient(to top, rgba(0,0,0,0.72), rgba(0,0,0,0))";
-const BACKDROP = "rgba(20, 18, 16, 0.78)";
-const ON_MEDIA = "#FFFFFF";
-
-const SOURCE_LABEL: Record<string, string> = {
-  sideshift: "Sideshift", trybe: "Trybe", kora: "Kora", instagram: "Instagram", tiktok: "TikTok", unknown: "Source unknown",
-};
-const STAGE_LABEL: Record<Stage, string> = {
-  applied: "Applied", call_booked: "Call booked", yes: "Yes", maybe: "Maybe", passed: "Pass", no_show: "No-show",
-};
-const VERDICTS: { stage: Stage; family: Family }[] = [
-  { stage: "yes", family: "success" },
-  { stage: "maybe", family: "warning" },
-  { stage: "passed", family: "neutral" },
-  { stage: "no_show", family: "danger" },
-];
-
-type CreatorPatch = { stage?: Stage; rating?: number | null; notes?: string };
 const RATINGS = [10, 9, 8, 7, 6, 5, 4, 3, 2, 1];
 
-const num = (n: number | null | undefined) =>
-  n == null ? null : n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}K` : String(n);
-const PLATFORM: Record<string, [short: string, long: string]> = {
-  tiktok: ["TikTok", "TikTok"], instagram: ["Insta", "Instagram"], facebook: ["FB", "Facebook"], youtube: ["YT", "YouTube"], upload: ["Portfolio", "Portfolio upload"],
-};
-const viewsLabel = (v: CreatorVideo) => (v.views ? `${num(v.views)} views` : "");
 const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 const sameDay = (iso: string, d: Date) => new Date(iso).toDateString() === d.toDateString();
 
@@ -55,70 +34,6 @@ function callState(c: PipelineCreator, now: number): { label: string; live: bool
   const mins = Math.round((start - now) / 60_000);
   if (mins < 60) return { label: `in ${mins} min`, live: false, done: false };
   return { label: `in ${Math.floor(mins / 60)}h ${mins % 60}m`, live: false, done: false };
-}
-
-const linkStyle: React.CSSProperties = { font: "500 12.5px var(--font-ui)", color: "var(--accent-text)", textDecoration: "none" };
-
-function VideoTile({ v, w, onOpen }: { v: CreatorVideo; w: number; onOpen: () => void }) {
-  const ref = React.useRef<HTMLVideoElement>(null);
-  const [playing, setPlaying] = React.useState(false);
-  const src = v.preview_url || v.video_url;
-  const start = () => {
-    const el = ref.current;
-    if (!el) return;
-    setPlaying(true);
-    el.play().catch(() => setPlaying(false));
-  };
-  const stop = () => {
-    const el = ref.current;
-    if (!el) return;
-    el.pause();
-    el.currentTime = 0;
-    setPlaying(false);
-  };
-  return (
-    <button
-      type="button"
-      onClick={onOpen}
-      onMouseEnter={start}
-      onMouseLeave={stop}
-      onFocus={start}
-      onBlur={stop}
-      title={v.caption ?? undefined}
-      aria-label={`Play video with sound${v.caption ? `: ${v.caption.slice(0, 80)}` : ""}`}
-      style={{
-        position: "relative", width: w, aspectRatio: "9 / 16", flex: "none", padding: 0, border: "1px solid var(--line)", borderRadius: 12,
-        overflow: "hidden", background: "var(--bg-2)", cursor: "pointer",
-        transform: playing ? "translateY(-2px)" : "none", boxShadow: playing ? "var(--shadow-lg)" : "var(--shadow-xs)",
-        transition: "transform 180ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1)",
-      }}
-    >
-      {src ? (
-        <video
-          ref={ref}
-          src={src}
-          poster={v.thumbnail ?? undefined}
-          muted
-          loop
-          playsInline
-          preload={v.thumbnail ? "none" : "metadata"}
-          style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-        />
-      ) : v.thumbnail ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={v.thumbnail} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
-      ) : null}
-      <span
-        style={{
-          position: "absolute", left: 0, right: 0, bottom: 0, padding: "18px 8px 6px", background: SCRIM, color: ON_MEDIA,
-          font: `600 ${w < 110 ? 10 : 11}px var(--font-ui)`, textAlign: "left", fontVariantNumeric: "tabular-nums", display: "flex", justifyContent: "space-between", gap: 4, whiteSpace: "nowrap",
-        }}
-      >
-        <span>{viewsLabel(v)}</span>
-        <span style={{ fontWeight: 500, opacity: 0.85 }}>{PLATFORM[v.platform]?.[0] ?? ""}</span>
-      </span>
-    </button>
-  );
 }
 
 function Viewer({ creator, index, onClose, onIndex }: { creator: PipelineCreator; index: number; onClose: () => void; onIndex: (i: number) => void }) {
@@ -179,15 +94,7 @@ function CreatorRow({
   onPatch: (patch: CreatorPatch) => void; onOpenVideo: (i: number) => void;
 }) {
   const isMobile = useIsMobile(1160); // the sidebar takes ~230px, so three columns need a wide window
-  const [notes, setNotes] = React.useState(c.notes ?? "");
-  React.useEffect(() => setNotes(c.notes ?? ""), [c.notes]);
   const st = callState(c, now);
-  const tracks = c.track === "both" ? ["paid_ads", "ugc"] : c.track ? [c.track] : [];
-  const handleLinks = [
-    c.handles?.tiktok && { label: `TikTok @${c.handles.tiktok}`, href: `https://www.tiktok.com/@${c.handles.tiktok}` },
-    c.handles?.instagram && { label: `Instagram @${c.handles.instagram}`, href: `https://www.instagram.com/${c.handles.instagram}/` },
-  ].filter(Boolean) as { label: string; href: string }[];
-
   return (
     <article
       style={{
@@ -232,11 +139,7 @@ function CreatorRow({
             <img src={c.avatar_url} alt="" width={32} height={32} style={{ borderRadius: 999, objectFit: "cover", border: "1px solid var(--line)" }} />
           )}
           <h3 style={{ margin: 0, font: "650 17px var(--font-ui)", color: "var(--ink)", letterSpacing: "-0.01em" }}>{c.name}</h3>
-          <SourceTag size={10.5}>{SOURCE_LABEL[c.source] ?? c.source}</SourceTag>
-          {tracks.map((t) => (
-            <CategoryTag key={t} family={t === "paid_ads" ? "accent" : "info"} size={10.5}>{t === "paid_ads" ? "Paid ads" : "UGC"}</CategoryTag>
-          ))}
-          {!tracks.length && <CategoryTag family="neutral" size={10.5}>Program not set</CategoryTag>}
+          <SourceAndProgram c={c} />
           <select
             value={c.rating ?? ""}
             onChange={(e) => onPatch({ rating: e.target.value ? Number(e.target.value) : null })}
@@ -255,39 +158,8 @@ function CreatorRow({
         {!!c.facts?.length && (
           <div style={{ marginTop: 8, font: "500 12px/1.6 var(--font-ui)", color: "var(--ink-3)", fontVariantNumeric: "tabular-nums" }}>{c.facts.join("  ·  ")}</div>
         )}
-        <div style={{ marginTop: 8, display: "flex", gap: 14, flexWrap: "wrap" }}>
-          {handleLinks.map((h) => <a key={h.href} href={h.href} target="_blank" rel="noreferrer" style={linkStyle}>{h.label}</a>)}
-          {c.source_url && <a href={c.source_url} target="_blank" rel="noreferrer" style={linkStyle}>Open in {SOURCE_LABEL[c.source] ?? "source"}</a>}
-        </div>
-        <div style={{ marginTop: 14, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-          {VERDICTS.map(({ stage, family }) => {
-            const on = c.stage === stage;
-            return (
-              <button
-                key={stage}
-                type="button"
-                aria-pressed={on}
-                onClick={() => onPatch({ stage: on ? (c.call_at ? "call_booked" : "applied") : stage })}
-                style={{
-                  font: "600 12.5px var(--font-ui)", borderRadius: 10, padding: "6px 13px", cursor: "pointer",
-                  background: on ? `var(--${family}-soft)` : "var(--surface)", color: on ? `var(--${family}-text)` : "var(--ink-2)",
-                  border: `1px solid ${on ? `var(--${family})` : "var(--line)"}`,
-                }}
-              >
-                {STAGE_LABEL[stage]}
-              </button>
-            );
-          })}
-          <input
-            value={notes}
-            placeholder="Notes from the call"
-            onChange={(e) => setNotes(e.target.value)}
-            onBlur={() => notes !== (c.notes ?? "") && onPatch({ notes })}
-            onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
-            aria-label={`Notes for ${c.name}`}
-            style={{ flex: "1 1 220px", minWidth: 160, font: "400 13px var(--font-ui)", color: "var(--ink)", background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 10, padding: "7px 10px" }}
-          />
-        </div>
+        <ProfileLinks c={c} />
+        <VerdictBar c={c} placeholder="Notes from the call" onPatch={onPatch} />
       </div>
 
       <div style={{ display: "flex", gap: 8 }}>
@@ -304,13 +176,15 @@ function CreatorRow({
 }
 
 export function CreatorPipeline() {
+  const phone = useIsMobile();
   const [creators, setCreators] = React.useState<PipelineCreator[] | null>(null);
+  const [queueRun, setQueueRun] = React.useState<QueueRun | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [view, setView] = React.useState("today");
   const [stage, setStage] = React.useState<Stage | "all">("all");
   const [source, setSource] = React.useState("all");
   const [now, setNow] = React.useState(() => Date.now());
-  const [viewer, setViewer] = React.useState<{ id: string; index: number } | null>(null);
+  const [viewer, setViewer] = React.useState<{ id: string; index: number; applicant?: boolean } | null>(null);
   const toast = useToast();
 
   React.useEffect(() => {
@@ -320,6 +194,7 @@ export function CreatorPipeline() {
         const j = await res.json();
         if (!j.ok) throw new Error(j.error || `HTTP ${res.status}`);
         setCreators(j.creators);
+        setQueueRun(j.queueRun ?? null);
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
       }
@@ -346,14 +221,18 @@ export function CreatorPipeline() {
     }
   };
 
-  const all = creators ?? [];
+  const rows = creators ?? [];
+  const queue = queueOrder(rows);
+  // Applicants who left the platform's list before anyone acted on them are history, not pipeline.
+  const all = rows.filter((c) => !(c.queue_status === "gone" && !c.call_at && c.stage === "applied"));
   const today = new Date(now);
   const todays = all.filter((c) => c.call_at && sameDay(c.call_at, today));
   const nextId = todays.find((c) => !callState(c, now).done)?.id ?? null;
   const sources = Array.from(new Set(all.map((c) => c.source)));
   const filtered = all.filter((c) => (stage === "all" || c.stage === stage) && (source === "all" || c.source === source));
   const shown = view === "today" ? todays : filtered;
-  const open = viewer ? all.find((c) => c.id === viewer.id) : null;
+  const openRow = viewer ? rows.find((c) => c.id === viewer.id) : null;
+  const open = openRow && viewer?.applicant && openRow.review ? { ...openRow, videos: openRow.review.videos } : openRow;
   const left = todays.filter((c) => !callState(c, now).done).length;
   const loadedAt = all.reduce((m, c) => (c.loaded_at > m ? c.loaded_at : m), "");
 
@@ -376,8 +255,9 @@ export function CreatorPipeline() {
               value={view}
               onChange={setView}
               options={[
-                { value: "today", label: `Calls today (${todays.length})` },
-                { value: "all", label: `All creators (${all.length})` },
+                { value: "today", label: `${phone ? "Calls" : "Calls today"} (${todays.length})` },
+                { value: "applicants", label: `Applicants (${queue.filter((c) => c.stage === "applied" || c.stage === "call_booked").length})` },
+                { value: "all", label: `${phone ? "All" : "All creators"} (${all.length})` },
               ]}
             />
             {view === "today" && todays.length > 0 && (
@@ -400,7 +280,9 @@ export function CreatorPipeline() {
               ))}
             </div>
           )}
-          {shown.length === 0 ? (
+          {view === "applicants" ? (
+            <ApplicantsView queue={queue} run={queueRun} now={now} onPatch={patch} onOpenVideo={(c, index) => setViewer({ id: c.id, index, applicant: true })} />
+          ) : shown.length === 0 ? (
             <InfoWell>
               {view === "today"
                 ? "No creator calls on the calendar today. Booked calls show up here with the creator's source, program and videos once they're loaded."
@@ -408,7 +290,9 @@ export function CreatorPipeline() {
             </InfoWell>
           ) : (
             <div style={{ display: "grid", gap: 12 }}>
-              {shown.map((c) => (
+              {shown.map((c) => c.review && !c.call_at ? (
+                <ApplicantRow key={c.id} c={c} onPatch={(p) => patch(c, p)} onOpenVideo={(i) => setViewer({ id: c.id, index: i, applicant: true })} />
+              ) : (
                 <CreatorRow
                   key={c.id}
                   c={c}
@@ -424,7 +308,7 @@ export function CreatorPipeline() {
         </>
       )}
       {open && viewer && (
-        <Viewer creator={open} index={viewer.index} onClose={() => setViewer(null)} onIndex={(i) => setViewer({ id: open.id, index: i })} />
+        <Viewer creator={open} index={viewer.index} onClose={() => setViewer(null)} onIndex={(i) => setViewer({ ...viewer, index: i })} />
       )}
     </div>
   );

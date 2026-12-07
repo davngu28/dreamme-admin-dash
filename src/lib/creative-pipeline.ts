@@ -1,8 +1,10 @@
 /**
- * Creator Pipeline tab data (public.creative_creators, migrations 0144 and 0146).
+ * Creator Pipeline tab data (public.creative_creators, migrations 0144, 0146 and 0147).
  * Rows come from DreamMe\Claude tools\creative-pipeline; the tab edits only
  * stage, rating and notes. Service role only: the table holds names and emails.
  */
+
+import type { CreatorReview, QueueRun } from "./creator-queue";
 
 export const STAGES = ["applied", "call_booked", "yes", "maybe", "passed", "no_show"] as const;
 export type Stage = (typeof STAGES)[number];
@@ -51,6 +53,11 @@ export interface PipelineCreator {
   notes: string | null;
   stage_changed_at: string | null;
   loaded_at: string;
+  /** Set for graded Sideshift and Trybe applicants only. */
+  grade?: string | null;
+  queue_status?: "open" | "gone" | null;
+  review?: CreatorReview | null;
+  graded_at?: string | null;
 }
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
@@ -69,6 +76,16 @@ export async function listPipelineCreators(): Promise<PipelineCreator[]> {
   );
   if (!res.ok) throw new Error(`Supabase ${res.status} (creative_creators): ${(await res.text()).slice(0, 200)}`);
   return (await res.json()) as PipelineCreator[];
+}
+
+/** The newest applicant refresh, or null before the first one has run. */
+export async function latestQueueRun(): Promise<QueueRun | null> {
+  const res = await fetch(
+    `${SUPABASE_URL}/rest/v1/creative_queue_runs?select=finished_at,sources,backlog&order=finished_at.desc&limit=1`,
+    { headers: sbHeaders(), cache: "no-store" },
+  );
+  if (!res.ok) return null; // the call list must load even if the refresh log doesn't
+  return ((await res.json()) as QueueRun[])[0] ?? null;
 }
 
 export async function updatePipelineCreator(id: string, patch: { stage?: Stage; rating?: number | null; notes?: string | null }): Promise<void> {
