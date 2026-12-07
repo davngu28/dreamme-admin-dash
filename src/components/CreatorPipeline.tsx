@@ -108,7 +108,7 @@ function VideoTile({ v, w, onOpen }: { v: CreatorVideo; w: number; onOpen: () =>
       <span
         style={{
           position: "absolute", left: 0, right: 0, bottom: 0, padding: "18px 8px 6px", background: SCRIM, color: ON_MEDIA,
-          font: "600 11px var(--font-ui)", textAlign: "left", fontVariantNumeric: "tabular-nums", display: "flex", justifyContent: "space-between",
+          font: `600 ${w < 110 ? 10 : 11}px var(--font-ui)`, textAlign: "left", fontVariantNumeric: "tabular-nums", display: "flex", justifyContent: "space-between", gap: 4, whiteSpace: "nowrap",
         }}
       >
         <span>{viewsLabel(v)}</span>
@@ -175,7 +175,7 @@ function CreatorRow({
   c: PipelineCreator; now: number; next: boolean; showDate: boolean;
   onPatch: (patch: { stage?: Stage; notes?: string }) => void; onOpenVideo: (i: number) => void;
 }) {
-  const isMobile = useIsMobile(820);
+  const isMobile = useIsMobile(1160); // the sidebar takes ~230px, so three columns need a wide window
   const [notes, setNotes] = React.useState(c.notes ?? "");
   React.useEffect(() => setNotes(c.notes ?? ""), [c.notes]);
   const st = callState(c, now);
