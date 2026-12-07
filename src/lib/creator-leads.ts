@@ -38,6 +38,9 @@ export interface CreatorLead {
   status: LeadStatus;
   notes: string | null;
   contacted_at: string | null;
+  dm_message: string | null;
+  dm_video_url: string | null;
+  dm_skip_reason: string | null;
   checked_at: string;
 }
 
@@ -64,14 +67,16 @@ export async function listCreatorLeads(): Promise<CreatorLead[]> {
   }
 }
 
-export async function updateCreatorLead(platform: Platform, handle: string, patch: { status?: LeadStatus; notes?: string | null }): Promise<void> {
+export async function updateCreatorLead(platform: Platform, handle: string, patch: { status?: LeadStatus; notes?: string | null; dm_message?: string }): Promise<void> {
   const body: Record<string, unknown> = {};
   if (patch.status !== undefined) {
     if (!LEAD_STATUSES.includes(patch.status)) throw new Error(`bad status ${patch.status}`);
     body.status = patch.status;
     if (patch.status === "contacted") body.contacted_at = new Date().toISOString();
+    if (patch.status === "new") body.contacted_at = null;
   }
   if (patch.notes !== undefined) body.notes = patch.notes ? String(patch.notes).slice(0, 2000) : null;
+  if (patch.dm_message?.trim()) body.dm_message = patch.dm_message.slice(0, 1000);
   if (!Object.keys(body).length) return;
   if (platform !== "instagram" && platform !== "tiktok") throw new Error(`bad platform ${platform}`);
   const res = await fetch(`${SUPABASE_URL}/rest/v1/ugc_creator_leads?platform=eq.${encodeURIComponent(platform)}&handle=eq.${encodeURIComponent(handle)}`, {

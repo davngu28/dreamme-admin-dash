@@ -10,8 +10,9 @@
 import * as React from "react";
 import { PageHeader } from "./Shell";
 import { useToast } from "./ui";
-import { CategoryTag, ErrorBanner, FilterPill, InfoWell, StatStrip, thStyle } from "./porcelain";
+import { CategoryTag, ErrorBanner, FilterPill, InfoWell, Segmented, StatStrip, thStyle } from "./porcelain";
 import { LEAD_STATUSES, type CreatorLead, type LeadStatus, type Platform } from "@/lib/creator-leads";
+import { CreatorMessages, inMessageQueue, type LeadPatch } from "./CreatorMessages";
 
 type TypeFilter = "all" | "personal" | "pro";
 type PlatformFilter = "all" | Platform;
@@ -116,6 +117,7 @@ export function CreatorLeads() {
   const [emailOnly, setEmailOnly] = React.useState(false);
   const [naOnly, setNaOnly] = React.useState(false);
   const [q, setQ] = React.useState("");
+  const [view, setView] = React.useState("list");
   const [sort, setSort] = React.useState<Sort>("score");
   const toast = useToast();
 
@@ -132,12 +134,26 @@ export function CreatorLeads() {
     })();
   }, []);
 
-  const update = async (lead: CreatorLead, patch: { status?: LeadStatus; notes?: string }) => {
+  const update = async (lead: CreatorLead, patch: LeadPatch) => {
     const { platform: p, handle } = lead;
-    setLeads((ls) => ls && ls.map((l) => (keyOf(l) === keyOf(lead) ? { ...l, ...patch } : l)));
-    const res = await fetch("/api/creator-leads", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ platform: p, handle, ...patch }) });
-    const j = await res.json().catch(() => ({}));
-    if (!j.ok) toast(`Couldn't save @${handle}: ${j.error ?? res.status}`);
+    const before = all.find((l) => keyOf(l) === keyOf(lead)) ?? lead;
+    const local: Partial<CreatorLead> = { ...patch };
+    if (patch.status === "contacted") local.contacted_at = new Date().toISOString();
+    if (patch.status === "new") local.contacted_at = null;
+    const apply = (p2: Partial<CreatorLead>) => setLeads((ls) => ls && ls.map((l) => (keyOf(l) === keyOf(lead) ? { ...l, ...p2 } : l)));
+    apply(local);
+    let err = "";
+    try {
+      const res = await fetch("/api/creator-leads", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ platform: p, handle, ...patch }) });
+      const j = await res.json().catch(() => ({}));
+      if (!j.ok) err = String(j.error ?? res.status);
+    } catch (e) {
+      err = e instanceof Error ? e.message : String(e);
+    }
+    if (err) {
+      if (patch.status) apply({ status: before.status, contacted_at: before.contacted_at });
+      toast(`Couldn't save @${handle}: ${err}`);
+    }
   };
 
   const all = leads ?? [];
@@ -185,7 +201,28 @@ export function CreatorLeads() {
               { label: "Signed", value: count((l) => l.status === "signed") },
             ]}
           />
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", margin: "18px 0 10px" }}>
+          <div style={{ margin: "18px 0 14px" }}>
+            <Segmented
+              value={view}
+              onChange={setView}
+              options={[
+                { value: "list", label: "All creators" },
+                { value: "messages", label: `Messages to send (${count(inMessageQueue)})` },
+              ]}
+            />
+          </div>
+          {view === "messages" ? (
+            <>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
+                {(["all", "instagram", "tiktok"] as PlatformFilter[]).map((p) => (
+                  <FilterPill key={p} label={p === "all" ? "Both platforms" : p === "tiktok" ? "TikTok" : "Instagram"} count={p === "all" ? undefined : count((l) => l.platform === p && inMessageQueue(l))} selected={platform === p} onClick={() => setPlatform(p)} />
+                ))}
+              </div>
+              <CreatorMessages leads={all.filter((l) => inMessageQueue(l) && (platform === "all" || l.platform === platform))} total={all} onChange={update} />
+            </>
+          ) : (
+          <>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", margin: "0 0 10px" }}>
             {(["all", "instagram", "tiktok"] as PlatformFilter[]).map((p) => (
               <FilterPill key={p} label={p === "all" ? "Both platforms" : p === "tiktok" ? "TikTok" : "Instagram"} count={p === "all" ? undefined : count((l) => l.platform === p)} selected={platform === p} onClick={() => setPlatform(p)} />
             ))}
@@ -249,6 +286,8 @@ export function CreatorLeads() {
             engagement rate, a public email, and personal journeys slightly ahead of pros. GLP-1 focus counts GLP-1 posts in their last 12.
             Numbers are from the last profile check, not live.
           </InfoWell>
+          </>
+          )}
         </>
       )}
       {!leads && !error && <div style={{ color: "var(--ink-3)", font: "400 13px var(--font-ui)" }}>Loading…</div>}
