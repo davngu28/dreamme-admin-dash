@@ -49,6 +49,7 @@ import {
   fetchReferralSourcesSince,
   type ReferralSourceRow,
 } from "@/lib/support/consumer-db";
+import { fetchCompetitorSection, type CompetitorSection } from "@/lib/competitor-digest";
 import { fetchExperimentsSection, type ExperimentsSection } from "@/lib/overview-experiments";
 import {
   dateWindow,
@@ -313,6 +314,8 @@ export interface OverviewPayload {
   attribution: AttributionSection | null;
   /** Newest experiment check; null until the digest cron has run once. */
   experiments: ExperimentsSection | null;
+  /** Today's competitor ad notice; null until its cron has run once. */
+  competitors: CompetitorSection | null;
   errors: string[];
 }
 
@@ -1571,6 +1574,7 @@ export async function buildOverview(): Promise<OverviewPayload> {
     attribution,
     mrr,
     experiments,
+    competitors,
     errorWatch,
   ] = await Promise.all([
       section("revenuecat", errors, fetchRcDaily),
@@ -1587,6 +1591,7 @@ export async function buildOverview(): Promise<OverviewPayload> {
       section("attribution", errors, fetchAttribution),
       section("mrr", errors, fetchMrrHistory),
       section("experiments", errors, fetchExperimentsSection),
+      section("competitors", errors, fetchCompetitorSection),
       // Errors tab: alerts for "Needs attention" and two Pipeline health rows.
       // Before migrations 0123/0125 the tables are missing; say nothing then.
       // Any other failure becomes a "Couldn't load errors" item, never an all-clear.
@@ -1630,6 +1635,7 @@ export async function buildOverview(): Promise<OverviewPayload> {
     ops: opsAll,
     attribution,
     experiments: experiments ?? null,
+    competitors: competitors ?? null,
     errors,
   };
 }

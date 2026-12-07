@@ -21,12 +21,16 @@
  */
 import type { UrgentAlert } from "@/lib/overview-alerts";
 import { sbCount, sbGet } from "@/lib/revenue-plan/db";
+import {
+  LOOKBACK_DAYS,
+  VISUAL_FORMAT_IGNORE,
+  WINDOW_DAYS,
+  findNewFormats,
+  formatLabel,
+  type BrandFormatInput,
+} from "@/lib/competitor-ads-tab/new-formats";
 
-export const WINDOW_DAYS = 7;
-export const LOOKBACK_DAYS = 90;
-export const BASELINE_DAYS = 14;
-/** One ad can be a classifier miss; two is a test. */
-export const MIN_ADS = 2;
+export type { BrandFormatInput, RecentFormatAd } from "@/lib/competitor-ads-tab/new-formats";
 
 /** The competitors Dan wants watched for this (page_id → name). */
 export const FORMAT_WATCH: { pageId: string; name: string }[] = [
@@ -34,84 +38,29 @@ export const FORMAT_WATCH: { pageId: string; name: string }[] = [
   { pageId: "395893520263618", name: "Shotsy" },
 ];
 
-/** Labels the classifier uses; "other" says nothing about a format. */
-const IGNORE = new Set(["other", "unknown", ""]);
-
-const LABELS: Record<string, string> = {
-  ugc_talking_head: "UGC talking head",
-  letter_text: "letter / wall of text",
-  testimonial: "testimonial",
-  screen_recording: "screen recording",
-  static_illustration: "static illustration",
-  static_photo: "static photo",
-  meme: "meme",
-  comment_response: "reply to a comment",
-  greenscreen: "greenscreen",
-  post_it: "post-it notes",
-  montage: "montage",
-};
-export const formatLabel = (f: string) => LABELS[f] ?? f.replace(/_/g, " ");
-
-export interface RecentFormatAd {
-  format: string;
-  firstSeenAt: string;
-  isActive: boolean;
-  hook: string | null;
-}
-
-export interface BrandFormatInput {
-  pageId: string;
-  name: string;
-  /** Earliest first_seen_at we have for the brand. */
-  trackedSince: string | null;
-  /** Classified ads first seen in the last WINDOW_DAYS. */
-  recent: RecentFormatAd[];
-  /** Ads per format first seen before the window and seen running in the
-   *  LOOKBACK_DAYS before it. */
-  priorCounts: Record<string, number>;
-}
-
 const DAY = 86_400_000;
 const shortDate = (iso: string) =>
   new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/New_York" });
 
 export function buildNewFormatAlerts(now: Date, brands: BrandFormatInput[]): UrgentAlert[] {
-  const out: UrgentAlert[] = [];
   const windowStart = now.getTime() - WINDOW_DAYS * DAY;
-  for (const b of brands) {
-    if (!b.trackedSince) continue;
-    const byFormat = new Map<string, RecentFormatAd[]>();
-    for (const ad of b.recent) {
-      if (!ad.format || IGNORE.has(ad.format)) continue;
-      if (Date.parse(ad.firstSeenAt) < windowStart) continue;
-      byFormat.set(ad.format, [...(byFormat.get(ad.format) ?? []), ad]);
-    }
-    for (const [format, ads] of byFormat) {
-      if (ads.length < MIN_ADS) continue;
-      if ((b.priorCounts[format] ?? 0) > 0) continue;
-      const first = ads.map((a) => a.firstSeenAt).sort()[0];
-      // Too soon after we started tracking the brand to know it's new.
-      if (Date.parse(first) - Date.parse(b.trackedSince) < BASELINE_DAYS * DAY) continue;
-      const live = ads.filter((a) => a.isActive).length;
-      // Say how much history the "none before" rests on (Shotsy's starts Nov 22).
-      const historyDays = Math.min(LOOKBACK_DAYS, Math.floor((windowStart - Date.parse(b.trackedSince)) / DAY));
-      const hook = ads.find((a) => a.hook?.trim())?.hook?.trim();
-      out.push({
-        id: `competitor-format:${b.pageId}:${format}`,
-        fingerprint: `${b.pageId}:${format}`,
-        level: "warning",
-        title: `${b.name} is trying a new format: ${formatLabel(format)}`,
-        detail:
-          `${ads.length} ads since ${shortDate(first)} (${live} still live). ` +
-          (historyDays >= LOOKBACK_DAYS
-            ? `They ran none like this in the ${LOOKBACK_DAYS} days before.`
-            : `They ran none like this in the ${historyDays} days before (all the history we have for them).`) +
-          (hook ? ` Example hook: "${hook.slice(0, 120)}${hook.length > 120 ? "…" : ""}"` : ""),
-        link: { tab: "competitor-ads", label: "Competitor ads" },
-      });
-    }
-  }
-  return out;
+  return findNewFormats(now, brands).map((f) => {
+    // Say how much history the "none before" rests on (Shotsy's starts Nov 22).
+    const historyDays = Math.min(LOOKBACK_DAYS, Math.floor((windowStart - Date.parse(f.trackedSince)) / DAY));
+    return {
+      id: `competitor-format:${f.pageId}:${f.format}`,
+      fingerprint: `${f.pageId}:${f.format}`,
+      level: "warning",
+      title: `${f.name} is trying a new format: ${formatLabel(f.format)}`,
+      detail:
+        `${f.ads} ads since ${shortDate(f.first)} (${f.live} still live). ` +
+        (historyDays >= LOOKBACK_DAYS
+          ? `They ran none like this in the ${LOOKBACK_DAYS} days before.`
+          : `They ran none like this in the ${historyDays} days before (all the history we have for them).`) +
+        (f.hook ? ` Example hook: "${f.hook.slice(0, 120)}${f.hook.length > 120 ? "…" : ""}"` : ""),
+      link: { tab: "competitor-ads", label: "Competitor ads" },
+    };
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -152,7 +101,7 @@ export async function loadNewFormatAlerts(now = new Date()): Promise<UrgentAlert
         hook: r.hook,
       }));
       // Only the formats that appeared this week need a look back.
-      const formats = [...new Set(recent.map((r) => r.format))].filter((f) => !IGNORE.has(f));
+      const formats = [...new Set(recent.map((r) => r.format))].filter((f) => !VISUAL_FORMAT_IGNORE.has(f));
       const counts = await Promise.all(
         formats.map((f) =>
           sbCount(

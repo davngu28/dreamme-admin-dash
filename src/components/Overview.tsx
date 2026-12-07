@@ -33,6 +33,7 @@ import {
 } from "./overview/panels";
 import { fmtMoney, fmtNum, fmtPct, relTime } from "./overview/shared";
 import { ExperimentsPanel } from "./overview/ExperimentsPanel";
+import { CompetitorsPanel } from "./overview/CompetitorsPanel";
 import { TRIAL_PANEL_ID, TrialInsightPanel, type TrialPanel } from "./overview/TrialInsightPanel";
 import type { TrialInsights } from "@/lib/trial-insights";
 
@@ -46,6 +47,7 @@ type SectionId =
   | "mrr"
   | "attribution"
   | "paid"
+  | "competitors"
   | "experiments"
   | "views"
   | "morning"
@@ -59,6 +61,7 @@ const SECTION_LABELS: Record<SectionId, string> = {
   mrr: "MRR growth",
   attribution: "Where they heard about us",
   paid: "Paid",
+  competitors: "Competitor ads",
   experiments: "Experiments",
   views: "Organic views",
   morning: "This morning’s posts",
@@ -342,6 +345,17 @@ export function Overview({ onNavigate }: { onNavigate: (id: DashId) => void }) {
   const ns = data?.northStar ?? null;
   const rev = data?.revenue ?? null;
 
+  // A new format the competitor card is already showing isn't repeated up here.
+  // With the card hidden, or before its job has caught it, the alert stays.
+  const inCard = new Set(
+    show("competitors")
+      ? (data?.competitors?.brands ?? []).flatMap((b) =>
+          b.newFormats.map((f) => `competitor-format:${b.pageId}:${f.format}`),
+        )
+      : [],
+  );
+  const alerts = data?.urgent?.filter((a) => !inCard.has(a.id)) ?? null;
+
   return (
     <div>
       <PageHeader
@@ -395,7 +409,7 @@ export function Overview({ onNavigate }: { onNavigate: (id: DashId) => void }) {
         </Card>
       ) : (
         <>
-          <NeedsAttention alerts={data?.urgent ?? null} onNavigate={onNavigate} />
+          <NeedsAttention alerts={alerts} onNavigate={onNavigate} />
 
           {/* North star + the money numbers next to it. */}
           <div
@@ -502,6 +516,10 @@ export function Overview({ onNavigate }: { onNavigate: (id: DashId) => void }) {
 
           {show("paid") && (
             <PaidPanel paid={data?.paid ?? null} onOpen={() => onNavigate("marketing")} />
+          )}
+
+          {show("competitors") && (
+            <CompetitorsPanel section={data?.competitors ?? null} onNavigate={onNavigate} />
           )}
 
           {/* What we're testing — a decision surface, so it sits with the money
