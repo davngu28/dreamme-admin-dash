@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { approvalText, queueGroup, queueOrder, queueWarnings, type CreatorReview, type QueueRun } from "@/lib/creator-queue";
+import { approvalText, queueGroup, queueOrder, queueWarnings, type CreatorReview, type QueueRun, type QueueSource } from "@/lib/creator-queue";
 import type { PipelineCreator } from "@/lib/creative-pipeline";
 
 const review = (over: Partial<CreatorReview> = {}): CreatorReview => ({
@@ -35,8 +35,8 @@ describe("creator queue", () => {
 
   it("warns about an old list and about a source that failed", () => {
     const now = Date.parse("2026-12-08T12:00:00Z");
-    const ok = { ok: true, read: 1, total: 1, last_ok_at: null, error: null };
-    const run = (finished_at: string, trybe = ok): QueueRun => ({ finished_at, sources: { sideshift: ok, trybe }, backlog: 0 });
+    const ok: QueueSource = { ok: true, read: 1, total: 1, last_ok_at: null, error: null };
+    const run = (finished_at: string, trybe: QueueSource = ok): QueueRun => ({ finished_at, sources: { sideshift: ok, trybe }, backlog: 0 });
     const warn = (r: QueueRun | null) => queueWarnings(r, now, (s) => s, (iso) => iso);
     expect(warn(null)).toEqual([]);
     expect(warn(run("2026-12-08T01:00:00Z"))).toEqual([]);
