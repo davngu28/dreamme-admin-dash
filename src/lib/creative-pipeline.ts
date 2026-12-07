@@ -1,5 +1,5 @@
 /**
- * Creator Pipeline tab data (public.creative_creators, migration 0143).
+ * Creator Pipeline tab data (public.creative_creators, migration 0144).
  * Rows come from DreamMe\Claude tools\creative-pipeline; the tab edits only
  * stage and notes. Service role only: the table holds names and emails.
  */
