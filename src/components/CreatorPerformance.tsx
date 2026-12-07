@@ -142,8 +142,10 @@ function CreatorRow({
         {isMobile && <div style={labelStyle}>{PLATFORM_LABEL[p] ?? p}</div>}
         <div style={{ ...figure, color: s ? "var(--ink)" : "var(--ink-4)" }}>{s ? num(s.views) : "0"}</div>
         {s && (
-          <div style={{ ...small, whiteSpace: "nowrap", color: low ? "var(--warning-text)" : "var(--ink-3)" }}>
-            {plural(s.videos, "video")}{s.best != null && s.videos > 1 ? `, best ${num(s.best)}` : ""}
+          <div style={{ ...small, color: low ? "var(--warning-text)" : "var(--ink-3)" }}>
+            {/* Two unbreakable halves: a narrow column wraps between them, never inside one. */}
+            <span style={{ whiteSpace: "nowrap" }}>{plural(s.videos, "video")}{s.best != null && s.videos > 1 ? "," : ""}</span>
+            {s.best != null && s.videos > 1 && <>{" "}<span style={{ whiteSpace: "nowrap" }}>best {num(s.best)}</span></>}
           </div>
         )}
       </div>
