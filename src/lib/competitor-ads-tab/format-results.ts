@@ -17,8 +17,8 @@
 import { LOOKBACK_DAYS, VISUAL_FORMAT_IGNORE, findNewFormats, formatLabel, type BrandFormatInput } from "./new-formats";
 import { addDays, creativeKey, dayOf, daysBetween, indexTop20, mediaKind, top20Stats, type CompetitorAdRow, type RankRow, type Top20Index } from "./logic";
 
-/** Of the ads that reached MeAgain's top 20 in Nov 2026, about 8 in 10 did so within a week. */
-export const JUDGE_DAYS = 7;
+/** Most ads that reach a top 20 do so within two weeks; only about half do within one (checked Dec 2026). */
+export const JUDGE_DAYS = 14;
 /** Ads launched in this many days are scored. */
 export const RESULT_DAYS = 30;
 /** How long a format stays on the "new" list, so its results can be followed. */
@@ -281,8 +281,8 @@ export function resultPhrase(f: FormatResult, rankable: boolean): string {
   }
   const running = `${f.live} of ${f.launched} still running`;
   if (!rankable) return `${running}. Too few ads are live to rank them.`;
-  if (f.tooNew === f.launched) return `Too new to judge: ${f.launched === 1 ? "it is" : `all ${f.launched} are`} under a week old.`;
-  return `None in the top 20 yet, ${running}${f.tooNew ? `, ${f.tooNew} under a week old` : ""}.`;
+  if (f.tooNew === f.launched) return `Too new to judge: ${f.launched === 1 ? "it is" : `all ${f.launched} are`} under two weeks old.`;
+  return `None in the top 20 yet, ${running}${f.tooNew ? `, ${f.tooNew} under two weeks old` : ""}.`;
 }
 
 /** The notice's one-line summary. */

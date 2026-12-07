@@ -115,8 +115,8 @@ describe("wording", () => {
 
   it("doesn't judge ads that are too new", () => {
     expect(resultPhrase(f({ reached: 2, daysTo: [2, 2] }), true)).toBe("2 of 5 reached the top 20, both in 2 days.");
-    expect(resultPhrase(f({ tooNew: 5 }), true)).toBe("Too new to judge: all 5 are under a week old.");
-    expect(resultPhrase(f({ tooNew: 1 }), true)).toBe("None in the top 20 yet, 3 of 5 still running, 1 under a week old.");
+    expect(resultPhrase(f({ tooNew: 5 }), true)).toBe("Too new to judge: all 5 are under two weeks old.");
+    expect(resultPhrase(f({ tooNew: 1 }), true)).toBe("None in the top 20 yet, 3 of 5 still running, 1 under two weeks old.");
   });
 
   it("has a quiet-day headline", () => {
