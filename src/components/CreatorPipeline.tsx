@@ -5,8 +5,8 @@
  * videos, wherever we found them (Sideshift, Trybe, Kora, Instagram). The
  * default view is today's calls in time order: who they are, where they came
  * from, which program, and a few of their videos that play on hover.
- * Rows are loaded by DreamMe\Claude tools\creative-pipeline; only the verdict
- * and notes are edited here.
+ * Rows are loaded by DreamMe\Claude tools\creative-pipeline; only the rating,
+ * verdict and notes are edited here.
  */
 
 import * as React from "react";
@@ -33,6 +33,9 @@ const VERDICTS: { stage: Stage; family: Family }[] = [
   { stage: "passed", family: "neutral" },
   { stage: "no_show", family: "danger" },
 ];
+
+type CreatorPatch = { stage?: Stage; rating?: number | null; notes?: string };
+const RATINGS = [10, 9, 8, 7, 6, 5, 4, 3, 2, 1];
 
 const num = (n: number | null | undefined) =>
   n == null ? null : n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}K` : String(n);
@@ -173,7 +176,7 @@ function CreatorRow({
   c, now, next, showDate, onPatch, onOpenVideo,
 }: {
   c: PipelineCreator; now: number; next: boolean; showDate: boolean;
-  onPatch: (patch: { stage?: Stage; notes?: string }) => void; onOpenVideo: (i: number) => void;
+  onPatch: (patch: CreatorPatch) => void; onOpenVideo: (i: number) => void;
 }) {
   const isMobile = useIsMobile(1160); // the sidebar takes ~230px, so three columns need a wide window
   const [notes, setNotes] = React.useState(c.notes ?? "");
@@ -234,6 +237,19 @@ function CreatorRow({
             <CategoryTag key={t} family={t === "paid_ads" ? "accent" : "info"} size={10.5}>{t === "paid_ads" ? "Paid ads" : "UGC"}</CategoryTag>
           ))}
           {!tracks.length && <CategoryTag family="neutral" size={10.5}>Program not set</CategoryTag>}
+          <select
+            value={c.rating ?? ""}
+            onChange={(e) => onPatch({ rating: e.target.value ? Number(e.target.value) : null })}
+            aria-label={`Rating out of 10 for ${c.name}`}
+            style={{
+              font: "650 13px var(--font-ui)", fontVariantNumeric: "tabular-nums", borderRadius: 10, padding: "5px 8px", cursor: "pointer",
+              background: c.rating ? "var(--accent-soft)" : "var(--surface)", color: c.rating ? "var(--accent-text)" : "var(--ink-3)",
+              border: `1px solid ${c.rating ? "var(--accent)" : "var(--line)"}`,
+            }}
+          >
+            <option value="">{c.rating ? "No rating" : "Rate"}</option>
+            {RATINGS.map((n) => <option key={n} value={n}>{n}/10</option>)}
+          </select>
         </div>
         {c.snippet && <p style={{ margin: "10px 0 0", font: "400 13.5px/1.55 var(--font-ui)", color: "var(--ink-2)", maxWidth: "68ch" }}>{c.snippet}</p>}
         {!!c.facts?.length && (
@@ -312,7 +328,7 @@ export function CreatorPipeline() {
     return () => clearInterval(t);
   }, []);
 
-  const patch = async (c: PipelineCreator, p: { stage?: Stage; notes?: string }) => {
+  const patch = async (c: PipelineCreator, p: CreatorPatch) => {
     const apply = (x: Partial<PipelineCreator>) => setCreators((cs) => cs && cs.map((r) => (r.id === c.id ? { ...r, ...x } : r)));
     apply(p);
     let err = "";
@@ -324,7 +340,7 @@ export function CreatorPipeline() {
       err = e instanceof Error ? e.message : String(e);
     }
     if (err) {
-      apply({ stage: c.stage, notes: c.notes });
+      apply({ stage: c.stage, rating: c.rating, notes: c.notes });
       console.error("creative-pipeline save failed", err);
       toast(`Couldn't save that for ${c.name}. Try again.`);
     }

@@ -1,7 +1,7 @@
 /**
- * Creator Pipeline tab data (public.creative_creators, migration 0144).
+ * Creator Pipeline tab data (public.creative_creators, migrations 0144 and 0146).
  * Rows come from DreamMe\Claude tools\creative-pipeline; the tab edits only
- * stage and notes. Service role only: the table holds names and emails.
+ * stage, rating and notes. Service role only: the table holds names and emails.
  */
 
 export const STAGES = ["applied", "call_booked", "yes", "maybe", "passed", "no_show"] as const;
@@ -36,6 +36,8 @@ export interface PipelineCreator {
   source_url: string | null;
   track: Track | null;
   stage: Stage;
+  /** Score out of 10, set before the call. */
+  rating: number | null;
   snippet: string | null;
   facts: string[];
   handles: { instagram?: string | null; tiktok?: string | null };
@@ -69,12 +71,17 @@ export async function listPipelineCreators(): Promise<PipelineCreator[]> {
   return (await res.json()) as PipelineCreator[];
 }
 
-export async function updatePipelineCreator(id: string, patch: { stage?: Stage; notes?: string | null }): Promise<void> {
+export async function updatePipelineCreator(id: string, patch: { stage?: Stage; rating?: number | null; notes?: string | null }): Promise<void> {
   const body: Record<string, unknown> = {};
   if (patch.stage !== undefined) {
     if (!STAGES.includes(patch.stage)) throw new Error(`bad stage ${patch.stage}`);
     body.stage = patch.stage;
     body.stage_changed_at = new Date().toISOString();
+  }
+  if (patch.rating !== undefined) {
+    const r = patch.rating;
+    if (r !== null && !(Number.isInteger(r) && r >= 1 && r <= 10)) throw new Error(`bad rating ${r}`);
+    body.rating = r;
   }
   if (patch.notes !== undefined) body.notes = patch.notes ? String(patch.notes).slice(0, 4000) : null;
   if (!Object.keys(body).length) return;
