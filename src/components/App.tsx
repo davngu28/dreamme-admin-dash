@@ -45,6 +45,7 @@ const CompetitorAdsTab = dynamic(() => import("./competitor-ads/CompetitorAdsTab
 const AprilPlan = dynamic(() => import("./plan/AprilPlan").then((m) => m.AprilPlan), { ssr: false, loading: TabLoading });
 const Errors = dynamic(() => import("./errors/Errors").then((m) => m.Errors), { ssr: false, loading: TabLoading });
 const CreatorLeads = dynamic(() => import("./CreatorLeads").then((m) => m.CreatorLeads), { ssr: false, loading: TabLoading });
+const CreatorPipeline = dynamic(() => import("./CreatorPipeline").then((m) => m.CreatorPipeline), { ssr: false, loading: TabLoading });
 const StoreReviews = dynamic(() => import("./StoreReviews").then((m) => m.StoreReviews), { ssr: false, loading: TabLoading });
 const CreativeAnalytics = dynamic(() => import("./CreativeAnalytics").then((m) => m.CreativeAnalytics), { ssr: false, loading: TabLoading });
 const FeatureRequestsDashboard = dynamic(() => import("./FeatureRequestsDashboard").then((m) => m.FeatureRequestsDashboard), { ssr: false, loading: TabLoading });
@@ -441,6 +442,8 @@ export function App() {
     screen = role === "admin" ? <Errors /> : <ComingSoon item={currentItem} />;
   } else if (current === "creator-leads") {
     screen = role === "admin" ? <CreatorLeads /> : <ComingSoon item={currentItem} />;
+  } else if (current === "creator-pipeline") {
+    screen = role === "admin" ? <CreatorPipeline /> : <ComingSoon item={currentItem} />;
   } else if (current === "reviews") {
     screen = role === "admin" ? <StoreReviews isAdmin /> : <ComingSoon item={currentItem} />;
   } else if (current === "support") {
