@@ -158,7 +158,9 @@ export function CompetitorAdsTab() {
   const savedMap = React.useMemo(() => new Map((data?.saves ?? []).map((s) => [s.ad_archive_id, s])), [data]);
   const savedIds = React.useMemo(() => new Set(savedMap.keys()), [savedMap]);
   const fullFilter: AdFilter = React.useMemo(() => ({ ...filter, brand }), [filter, brand]);
-  const shownAds = React.useMemo(() => (data ? sortAds(collapseCopies(filterAds(data.ads, fullFilter)), sort) : []), [data, fullFilter, sort]);
+  // The chart has no sort menu: Previous and Next in an ad follow its rank order.
+  const activeSort: AdSort = layout === "chart" ? "rank" : sort;
+  const shownAds = React.useMemo(() => (data ? sortAds(collapseCopies(filterAds(data.ads, fullFilter)), activeSort) : []), [data, fullFilter, activeSort]);
 
   const saveAd = async (ad: AdView, note: string) => {
     const res = await fetch("/api/competitor-ads/saves", {
