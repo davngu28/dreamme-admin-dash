@@ -14,9 +14,9 @@ import { Button, useToast } from "../ui";
 import { Icons } from "../Icons";
 import { Segmented } from "../porcelain";
 import { useIsMobile } from "@/lib/useIsMobile";
-import { briefFromAd, cppUrl, type AdView } from "@/lib/competitor-ads-tab/logic";
+import { SIGNALS, briefFromAd, cppUrl, type AdView } from "@/lib/competitor-ads-tab/logic";
 import type { AdDetail } from "@/lib/competitor-ads-tab/read";
-import { MoveText, RankLine, adHeadline, mediaLabel, num, rankText, shortDay } from "./parts";
+import { MoveText, RankLine, adHeadline, mediaLabel, num, rankText, shortDay, top20Text } from "./parts";
 
 const label: React.CSSProperties = { font: "600 13px var(--font-ui)", color: "var(--ink)", margin: "24px 0 8px" };
 const body: React.CSSProperties = { font: "400 13.5px/1.55 var(--font-ui)", color: "var(--ink)", margin: 0 };
@@ -173,7 +173,7 @@ export function AdDrawer({
         <Button size="sm" variant={saved ? "secondary" : "primary"} icon={saved ? <Icons.BookmarkFilled /> : <Icons.Bookmark />} onClick={toggleSave} disabled={busy}>
           {saved ? "Saved" : "Save ad"}
         </Button>
-        <Button size="sm" variant="secondary" icon={<Icons.Copy />} onClick={() => void copy(briefFromAd(ad, firstSpoken), "Brief copied")}>
+        <Button size="sm" variant="secondary" icon={<Icons.Copy />} onClick={() => void copy(briefFromAd({ ...ad, top20 }, firstSpoken), "Brief copied")}>
           Copy a brief
         </Button>
         <a href={ad.adLibraryUrl} target="_blank" rel="noreferrer" style={{ textDecoration: "none" }}>
@@ -208,14 +208,19 @@ export function AdDrawer({
     </>
   );
 
+  // Some lists open ads without their top-20 history; the detail call carries it.
+  const top20 = ad.top20 ?? detail?.top20 ?? null;
+  const t20 = top20Text(top20);
   const facts = (
-    <dl style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 10, margin: 0 }}>
+    <dl style={{ display: "grid", gridTemplateColumns: `repeat(${isMobile ? 2 : 3}, minmax(0, 1fr))`, gap: "18px 16px", margin: 0 }}>
       {[
         ["Rank today", rankText(ad.rank.now), <MoveText key="m" ad={ad} />],
         ["A week ago", rankText(ad.rank.ago7), ad.rank.ago14 != null ? `${rankText(ad.rank.ago14)} two weeks ago` : null],
         ad.endedAt
           ? ["Days it ran", num(ad.runDays), ad.startedAt ? `${shortDay(ad.startedAt)} to ${shortDay(ad.endedAt)}` : `stopped ${shortDay(ad.endedAt)}`]
           : ["Days live", num(ad.runDays), ad.startedAt ? `since ${shortDay(ad.startedAt)}` : null],
+        [`Days to top ${SIGNALS.topRank}`, t20.to, t20.known ? "from launch" : t20.note],
+        [`Days in top ${SIGNALS.topRank}`, t20.days, top20?.days != null && top20.since ? (ad.startedAt && ad.startedAt.slice(0, 10) >= top20.since ? "since launch" : `since ${shortDay(top20.since)}`) : null],
         ["Copies", num(ad.copies), ad.copies === 1 ? "this creative only" : ad.endedAt ? "copies of it" : "live copies of it"],
       ].map(([k, v, sub]) => (
         <div key={String(k)} style={{ minWidth: 0 }}>
@@ -230,7 +235,7 @@ export function AdDrawer({
   const details = (
     <>
       <div style={label}>Rank by day</div>
-      {detail ? <RankLine points={detail.ranks} /> : <div style={{ height: 120, background: "var(--bg-2)", borderRadius: 8 }} />}
+      {detail ? <RankLine points={detail.ranks} mark={top20?.days != null ? SIGNALS.topRank : null} /> : <div style={{ height: 120, background: "var(--bg-2)", borderRadius: 8 }} />}
 
       {opening.length > 0 && (
         <>

@@ -25,8 +25,11 @@ import {
   buildIdentities,
   formatMix,
   indexRanks,
+  indexTop20,
   launchMonths,
+  top20Stats,
   topicSurvival,
+  TOP20_ROWS,
   type AdView,
   type ArchiveAd,
   type CompetitorAdRow,
@@ -37,6 +40,7 @@ import {
   type LandingMix,
   type LaunchMonth,
   type RankRow,
+  type Top20Stats,
   type TopicSurvival,
 } from "./logic";
 
@@ -55,6 +59,11 @@ function readDonors(inPages: string): Promise<CreativeDonor[]> {
     "internal",
     `competitor_ads?select=ad_archive_id,page_id,collation_id,thumbnail_url,video_archive_url,video_duration_s,media_type,last_seen_at&thumbnail_url=not.is.null&collation_id=not.is.null&${inPages}&order=id`,
   ).catch(() => []);
+}
+
+/** Rank rows for the top-20 numbers, over every day tracked (see TOP20_ROWS). */
+function readTop20(pages: string): Promise<RankRow[]> {
+  return sbAll<RankRow>("internal", `competitor_ad_ranks?select=page_id,day,ad_archive_id,rank&source=eq.outlier&${TOP20_ROWS}&${pages}&order=day,page_id,ad_archive_id`);
 }
 
 export type Source = "table" | "local" | "missing";
@@ -197,12 +206,13 @@ export async function buildCompetitorAdsPayload(): Promise<CompetitorAdsPayload>
   const nameOfKey = new Map(brandRows.map((b) => [brandKey(b.brand_name), brandName(b.brand_name)]));
   const brandOfPage = (p: string) => nameOfKey.get(keyOfPage.get(p) ?? "") ?? "Unknown";
 
-  const [liveRaw, donors, ranks, daily, allLite, archive, hooks, saves] = await Promise.all([
+  const [liveRaw, donors, ranks, top20Rows, daily, allLite, archive, hooks, saves] = await Promise.all([
     pageIds.length ? sbAll<CompetitorAdRow>("internal", `competitor_ads?select=${AD_COLS}&is_active=eq.true&${inPages}&order=id`) : [],
     pageIds.length ? readDonors(inPages) : [],
     pageIds.length
       ? sbAll<RankRow>("internal", `competitor_ad_ranks?select=page_id,day,ad_archive_id,rank&source=eq.outlier&day=gte.${addDays(today, -16)}&${inPages}&order=day,page_id,ad_archive_id`)
       : [],
+    pageIds.length ? readTop20(inPages) : [],
     pageIds.length
       ? sbAll<{ page_id: string; day: string; active: number; active_video: number; active_image: number; active_dco: number; active_other: number; active_partnership: number; new_ads: number | null; ended_ads: number | null }>(
           "internal",
@@ -215,6 +225,8 @@ export async function buildCompetitorAdsPayload(): Promise<CompetitorAdsPayload>
     readSaves(),
   ]);
   const live = borrowFromCopies(liveRaw, donors);
+
+  const top20Of = new Map(pageIds.map((p) => [p, indexTop20(top20Rows.filter((r) => r.page_id === p))]));
 
   // Brands with more than one page (Glowise) roll up under one name.
   const keys = [...new Set(brandRows.map((b) => brandKey(b.brand_name)))];
@@ -231,7 +243,7 @@ export async function buildCompetitorAdsPayload(): Promise<CompetitorAdsPayload>
       if (idx.latestDay && (!rankDay || idx.latestDay > rankDay)) rankDay = idx.latestDay;
       rankDays = Math.max(rankDays, idx.days.length);
       rankFresh = rankFresh || fresh;
-      ads.push(...buildAdViews(live.filter((a) => a.page_id === p.page_id), name, idx, now, fresh));
+      ads.push(...buildAdViews(live.filter((a) => a.page_id === p.page_id), name, idx, now, fresh, top20Of.get(p.page_id)));
     }
     const mine = ads.filter((a) => a.brand === name);
     const byDay = new Map<string, BrandDay>();
@@ -268,7 +280,7 @@ export async function buildCompetitorAdsPayload(): Promise<CompetitorAdsPayload>
   let savedEnded: AdView[] = [];
   if (endedIds.length) {
     const rows = await spGet<CompetitorAdRow[]>(`competitor_ads?select=${AD_COLS}&ad_archive_id=in.(${endedIds.map(encodeURIComponent).join(",")})`);
-    savedEnded = borrowFromCopies(rows, donors).flatMap((r) => buildAdViews([r], brandOfPage(r.page_id), indexRanks([]), now, false));
+    savedEnded = borrowFromCopies(rows, donors).flatMap((r) => buildAdViews([r], brandOfPage(r.page_id), indexRanks([]), now, false, top20Of.get(r.page_id) ?? null));
   }
 
   // Frames for archive hooks whose ad has ended (live ones come with the ads).
@@ -415,14 +427,19 @@ export interface AdDetail {
     beats: { start: number; end: number; onScreen: string | null; audio: string | null; action: string | null }[];
   } | null;
   ranks: { day: string; rank: number }[];
+  /** Top-20 history, for ads opened from a list that doesn't carry it. */
+  top20: Top20Stats | null;
 }
 
 export async function getAdDetail(adArchiveId: string): Promise<AdDetail> {
   if (!/^\d{5,25}$/.test(adArchiveId)) throw new Error("bad ad id");
   const [adRows, ranks] = await Promise.all([
-    spGet<{ id: string; page_id: string }[]>(`competitor_ads?select=id,page_id&ad_archive_id=eq.${adArchiveId}&limit=1`),
+    spGet<{ id: string; page_id: string; started_at: string | null; ended_at: string | null; is_active: boolean }[]>(`competitor_ads?select=id,page_id,started_at,ended_at,is_active&ad_archive_id=eq.${adArchiveId}&limit=1`),
     spGet<{ day: string; rank: number }[]>(`competitor_ad_ranks?select=day,rank&source=eq.outlier&ad_archive_id=eq.${adArchiveId}&order=day&limit=120`),
   ]);
+
+  const own = adRows[0];
+  const top20 = own ? top20Stats(indexTop20(await readTop20(`page_id=eq.${own.page_id}`)), adArchiveId, own.started_at, own.is_active ? null : own.ended_at) : null;
 
   let archive: AdDetail["archive"] = null;
   try {
@@ -461,7 +478,7 @@ export async function getAdDetail(adArchiveId: string): Promise<AdDetail> {
       };
     }
   }
-  return { ok: true, adArchiveId, archive, storyboard, ranks };
+  return { ok: true, adArchiveId, archive, storyboard, ranks, top20 };
 }
 
 // ---------------------------------------------------------------- writes

@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * The Ads view: every live competitor ad as cards (creative first) or as a
- * ranked list, filtered by set (top ranked, breakouts, long-running, new this
+ * The Ads view: every live competitor ad as cards (creative first), as a
+ * ranked list or as a chart of rank against days live, filtered by set (top ranked, breakouts, long-running, new this
  * week), account type, format, one creator or store page, and text.
  */
 
@@ -12,14 +12,16 @@ import { Icons } from "../Icons";
 import { Segmented } from "../porcelain";
 import { SIGNALS, type AdView } from "@/lib/competitor-ads-tab/logic";
 import { SET_LABEL, filterAds, setCounts, type AdFilter, type AdSet, type AdSort, type FormatFilter, type RunsAs } from "@/lib/competitor-ads-tab/filters";
-import { About, AdCard, AdCell, CardGrid, ClearableFilter, Empty, MoveText, Select, TableBox, cell, controlStyle, head, left, num, rankText } from "./parts";
+import { RankChartView } from "./RankChartView";
+import { About, AdCard, AdCell, CardGrid, ClearableFilter, Empty, MoveText, Select, TableBox, cell, controlStyle, daysText, head, left, num, rankText, top20Text } from "./parts";
 
-export type Layout = "cards" | "list";
+export type Layout = "cards" | "list" | "chart";
 const PAGE = 24;
 
 const SETS: AdSet[] = ["ranked", "rising", "lasting", "new", "all"];
 const SORTS: { value: AdSort; label: string }[] = [
   { value: "rank", label: "Sort: delivery rank" },
+  { value: "fastest", label: "Sort: fastest to top 20" },
   { value: "days", label: "Sort: longest running" },
   { value: "newest", label: "Sort: newest" },
   { value: "copies", label: "Sort: most copies" },
@@ -28,6 +30,7 @@ const SORTS: { value: AdSort; label: string }[] = [
 export function AdsView({
   all,
   shown,
+  brands,
   filter,
   onFilter,
   sort,
@@ -43,6 +46,8 @@ export function AdsView({
   all: AdView[];
   /** Filtered and sorted. */
   shown: AdView[];
+  /** Brand names in the tab's order. */
+  brands: string[];
   filter: AdFilter;
   onFilter: (f: Partial<AdFilter>) => void;
   sort: AdSort;
@@ -118,15 +123,14 @@ export function AdsView({
               { value: "dco", label: "DCO" },
             ]}
           />
-          <Select<AdSort> label="Sort" value={sort} onChange={onSort} options={SORTS} />
+          {layout !== "chart" && <Select<AdSort> label="Sort" value={sort} onChange={onSort} options={SORTS} />}
           {filter.identity && <ClearableFilter label={`Account: ${filter.identity}`} onClear={() => onFilter({ identity: null })} />}
           {filter.cpp && <ClearableFilter label={`Store page ${filter.cpp.slice(0, 8)}`} onClear={() => onFilter({ cpp: null })} />}
-          <span style={{ marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 12, flex: "none" }}>
-            {!isMobile && (
-              <span style={{ font: "400 12.5px var(--font-ui)", color: "var(--ink-2)", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
-                {num(shown.length)} {shown.length === 1 ? "creative" : "creatives"}
-              </span>
-            )}
+          </div>
+          <span style={isMobile ? { flex: "1 1 100%", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 } : { marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 12, flex: "none" }}>
+            <span style={{ font: "400 12.5px var(--font-ui)", color: "var(--ink-2)", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
+              {num(shown.length)} {shown.length === 1 ? "creative" : "creatives"}
+            </span>
             <Segmented
               size="sm"
               value={layout}
@@ -134,16 +138,18 @@ export function AdsView({
               options={[
                 { value: "cards", label: <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><Icons.Grid size={15} />Cards</span> },
                 { value: "list", label: <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><Icons.Menu size={15} />List</span> },
+                { value: "chart", label: <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><Icons.Chart size={15} />Chart</span> },
               ]}
             />
           </span>
-          </div>
         </div>
       </div>
 
       <div style={{ marginTop: 18 }}>
         {!shown.length ? (
           <Empty title="No ads match these filters">{filter.set === "rising" || filter.set === "lasting" ? "Breakouts need a week of daily ranks and long-running ads 10+ days, so a newly tracked brand has none yet." : "Try All live, or clear the search."}</Empty>
+        ) : layout === "chart" ? (
+          <RankChartView all={all} shown={shown} brands={filter.brand === "all" ? brands : [filter.brand]} isMobile={isMobile} onOpen={onOpen} />
         ) : layout === "cards" ? (
           <CardGrid isMobile={isMobile}>
             {page.map((a) => (
@@ -153,7 +159,7 @@ export function AdsView({
         ) : (
           <AdList ads={page} showBrand={showBrand} onOpen={onOpen} isMobile={isMobile} />
         )}
-        {shown.length > limit && (
+        {layout !== "chart" && shown.length > limit && (
           <div style={{ marginTop: 22, display: "flex", justifyContent: "center" }}>
             <Button size="sm" variant="secondary" onClick={() => setLimit((n) => n + PAGE)}>
               Show {Math.min(PAGE, shown.length - limit)} more of {num(shown.length - limit)}
@@ -168,6 +174,9 @@ export function AdsView({
         </p>
         <p style={{ margin: 0 }}>
           Rank is the Ad Library&apos;s impressions order, snapshotted every morning by Outlier. It counts lifetime impressions, so older ads drift up; a high rank on a young ad is the strong signal.
+        </p>
+        <p style={{ margin: 0 }}>
+          Days to top {SIGNALS.topRank} counts from the ad&apos;s launch to the first morning it ranked in its brand&apos;s top {SIGNALS.topRank}. Days in top {SIGNALS.topRank} counts every morning it was there since we started tracking the brand. Both are for that one ad, not its copies. Ads launched before tracking began say &ldquo;Not tracked&rdquo;, because we may have missed the day they got there. Days with fewer than {SIGNALS.minField} ranked ads don&apos;t count, since most of the brand&apos;s ads would be in the top {SIGNALS.topRank} anyway.
         </p>
         <p style={{ margin: 0 }}>
           Breakouts: top 50 and at least 20 places higher than a week ago, or Outlier&apos;s breakout label (top 50, live 14 days or less). Long-running: live 30+ days and in the top 50 on 80% of the last 14 days, or top 5 now and a week ago.
@@ -193,6 +202,8 @@ export function AdList({ ads, showBrand, onOpen, isMobile }: { ads: AdView[]; sh
                 <span style={{ fontWeight: 600, color: "var(--ink)" }}>{rankText(a.rank.now)}</span>
                 <MoveText ad={a} />
                 <span>{num(a.runDays)} days live</span>
+                {a.top20?.daysTo != null && <span>top 20 in {daysText(a.top20.daysTo)}</span>}
+                {!!a.top20?.days && <span>{daysText(a.top20.days)} in top 20</span>}
                 <span>{a.copies} {a.copies === 1 ? "copy" : "copies"}</span>
               </span>
             </button>
@@ -208,9 +219,9 @@ export function AdList({ ads, showBrand, onOpen, isMobile }: { ads: AdView[]; sh
           <th scope="col" style={head}>Rank</th>
           <th scope="col" style={{ ...head, ...left, paddingLeft: 6 }}>Ad</th>
           <th scope="col" style={head}>A week ago</th>
-          <th scope="col" style={head}>2 weeks ago</th>
-          <th scope="col" style={head}>Days in top 20</th>
           <th scope="col" style={head}>Days live</th>
+          <th scope="col" style={head}>Days to top 20</th>
+          <th scope="col" style={head}>Days in top 20</th>
           <th scope="col" style={head}>Copies</th>
           <th scope="col" style={head}>Signals</th>
         </tr>
@@ -237,9 +248,8 @@ export function AdList({ ads, showBrand, onOpen, isMobile }: { ads: AdView[]; sh
                 <MoveText ad={a} />
               </div>
             </td>
-            <td style={cell}>{rankText(a.rank.ago14)}</td>
-            <td style={cell}>{a.rank.observed ? `${a.rank.top20} of ${a.rank.observed}` : "—"}</td>
             <td style={cell}>{num(a.runDays)}</td>
+            <Top20Cells ad={a} />
             <td style={cell}>{a.copies}</td>
             <td style={cell} title={a.confidence.signals.map((s) => `${s.met ? "Yes" : "No"}: ${s.label}`).join("\n")}>
               <span style={{ fontWeight: 600, color: a.confidence.of && a.confidence.met === a.confidence.of ? "var(--success-text)" : "var(--ink)" }}>{a.confidence.met}</span>
@@ -249,5 +259,18 @@ export function AdList({ ads, showBrand, onOpen, isMobile }: { ads: AdView[]; sh
         ))}
       </tbody>
     </TableBox>
+  );
+}
+
+/** Days to and days in the top 20; a number that can't be known says why instead. */
+function Top20Cells({ ad }: { ad: AdView }) {
+  const t = top20Text(ad.top20);
+  return (
+    <>
+      <td style={cell} title={t.note ?? undefined}>
+        {t.known ? <span style={{ fontWeight: 600 }}>{t.to}</span> : <span style={{ color: "var(--ink-3)", whiteSpace: "nowrap" }}>{t.to}</span>}
+      </td>
+      <td style={cell}>{t.days}</td>
+    </>
   );
 }

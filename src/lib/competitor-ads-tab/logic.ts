@@ -184,6 +184,68 @@ export function rankStats(idx: BrandRankIndex, adArchiveId: string): RankStats {
   };
 }
 
+// ---------------------------------------------------------------- top 20, since tracking began
+
+/**
+ * The rank rows the top-20 numbers need, for every day a page was tracked:
+ * ranks 1 to 20, plus rank 40, whose row shows that day had at least 40 ads.
+ */
+export const TOP20_ROWS = "or=(rank.lte.20,rank.eq.40)";
+
+export interface Top20Index {
+  /** The page's first snapshot day. */
+  since: string | null;
+  /** Every snapshot day, oldest first, and whether enough ads were ranked for a top 20 to mean anything. */
+  days: { day: string; counts: boolean }[];
+  /** Days each ad was in the top 20, oldest first (only days that count). */
+  byAd: Map<string, string[]>;
+}
+
+export interface Top20Stats {
+  /** Days from launch to the first day in the top 20. Null when unknown; `why` says which way. */
+  daysTo: number | null;
+  /** Days in the top 20 since tracking began. Null when no day of the ad's life counts. */
+  days: number | null;
+  /**
+   * Why daysTo is null. early: launched before the page was tracked, so the
+   * first top-20 day may have been missed. few: too few ads were live for a
+   * top 20 to mean much. notYet: not in the top 20 so far.
+   */
+  why: "early" | "few" | "notYet" | null;
+  since: string | null;
+}
+
+/** Index one page's TOP20_ROWS (source "outlier" only). */
+export function indexTop20(rows: RankRow[]): Top20Index {
+  const big = new Set(rows.filter((r) => r.rank === SIGNALS.minField).map((r) => r.day));
+  const all = [...new Set(rows.map((r) => r.day))].sort();
+  const byAd = new Map<string, string[]>();
+  for (const r of rows) {
+    if (r.rank > SIGNALS.topRank || !big.has(r.day)) continue;
+    const list = byAd.get(r.ad_archive_id);
+    if (list) list.push(r.day);
+    else byAd.set(r.ad_archive_id, [r.day]);
+  }
+  for (const list of byAd.values()) list.sort();
+  return { since: all[0] ?? null, days: all.map((day) => ({ day, counts: big.has(day) })), byAd };
+}
+
+/** One ad's top-20 history. `lastDay` is the day it stopped, for an ad that has. */
+export function top20Stats(idx: Top20Index, adArchiveId: string, startedAt: string | null, lastDay: string | null = null): Top20Stats {
+  const start = startedAt ? dayOf(startedAt) : null;
+  const life = idx.days.filter((d) => (!start || d.day >= start) && (!lastDay || d.day <= dayOf(lastDay)));
+  // No snapshot in the ad's life: launched since the last one, or stopped before the first.
+  if (!life.length) return start && idx.since && start >= idx.since ? { daysTo: null, days: 0, why: "notYet", since: idx.since } : { daysTo: null, days: null, why: "early", since: idx.since };
+  if (!life.some((d) => d.counts)) return { daysTo: null, days: null, why: "few", since: idx.since };
+  const hits = idx.byAd.get(adArchiveId) ?? [];
+  const base = { days: hits.length, since: idx.since };
+  if (!start || !idx.since || start < idx.since) return { ...base, daysTo: null, why: "early" };
+  if (!hits.length) return { ...base, daysTo: null, why: "notYet" };
+  // A day that doesn't count before the first hit could have hidden an earlier one.
+  if (life.some((d) => d.day < hits[0] && !d.counts)) return { ...base, daysTo: null, why: "few" };
+  return { ...base, daysTo: Math.max(0, daysBetween(start, hits[0])), why: null };
+}
+
 // ---------------------------------------------------------------- per-ad view
 
 export type Bucket = "breakout" | "evergreen" | "riser" | "steady";
@@ -215,6 +277,8 @@ export interface AdView {
   landing: Landing;
   euReach: number | null;
   rank: RankStats;
+  /** Top-20 history since tracking began; null when the view was built without it (the drawer loads it). */
+  top20: Top20Stats | null;
   /** Outlier's stored labels, kept as they are. */
   storedBucket: "breakout" | "evergreen" | null;
   rankPeak: number | null;
@@ -292,6 +356,8 @@ function quantile(sorted: number[], q: number): number | null {
 /** Thresholds behind the confidence signals, shown in the tab's explainer. */
 export const SIGNALS = {
   topRank: 20,
+  /** Fewest ranked ads on a day for its top 20 to count: below this, half the ads are in it. */
+  minField: 40,
   persistDays: 7,
   persistMinObserved: 7,
   longRunDays: 21,
@@ -310,6 +376,7 @@ export function buildAdViews(
   idx: BrandRankIndex,
   nowIso: string,
   rankFresh: boolean,
+  top20: Top20Index | null = null,
 ): AdView[] {
   const groups = new Map<string, number>();
   for (const r of rows) {
@@ -375,6 +442,7 @@ export function buildAdViews(
       landing: parseLanding(r.link_url),
       euReach: r.eu_total_reach,
       rank: stats,
+      top20: top20 ? top20Stats(top20, r.ad_archive_id, r.started_at, endedAt) : null,
       storedBucket: rankFresh ? stored : null,
       rankPeak: r.rank_peak,
       copies,
@@ -656,6 +724,7 @@ export function briefFromAd(a: AdView, transcriptFirstLine?: string | null): str
     `- ${a.brand}, runs as ${a.identity}${a.isPartnership ? " (partnership ad)" : ""}`,
     `- Delivery rank ${fmtRank(a.rank.now)} today, ${fmtRank(a.rank.ago7)} a week ago, ${fmtRank(a.rank.ago14)} two weeks ago`,
     `- Live ${a.runDays ?? "?"} days, ${a.copies} live ${a.copies === 1 ? "copy" : "copies"} of the creative, ${a.confidence.met} of ${a.confidence.of} signals agree`,
+    ...(a.top20?.daysTo != null ? [`- Reached the brand's top ${SIGNALS.topRank} in ${a.top20.daysTo} ${a.top20.daysTo === 1 ? "day" : "days"}, ${a.top20.days} ${a.top20.days === 1 ? "day" : "days"} in it so far`] : []),
     "",
     "## Angle",
     `- ${a.angle || a.theme || "(fill in)"}`,
