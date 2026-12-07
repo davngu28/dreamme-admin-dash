@@ -341,6 +341,9 @@ export function creativeKey(a: Pick<CompetitorAdRow, "media_asset_id" | "video_a
   if (a.video_archive_url) {
     // One archive file per Meta video asset: competitor-ads/videos/<asset id>.mp4
     const m = /\/videos\/([^/?#]+)\.mp4/i.exec(a.video_archive_url);
+    // A file saved without Meta's asset id is named after the ad (ad-<ad id>.mp4),
+    // so it says nothing about copies. Meta's collation group does.
+    if (m && /^ad-\d+$/.test(m[1]) && a.collation_id) return `collation:${a.collation_id}`;
     return m ? `asset:${m[1]}` : `file:${a.video_archive_url}`;
   }
   if (a.collation_id) return `collation:${a.collation_id}`;
