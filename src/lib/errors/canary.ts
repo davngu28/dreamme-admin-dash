@@ -53,9 +53,16 @@ export const CANARY_MIN_LOGGERS = 15;
 export const CANARY_MIN_BASELINE = 60;
 /** "Far below": under half the earlier version's share... */
 export const CANARY_RATIO = 0.5;
-/** ...and a drop that big would happen by chance less than 1 time in 20. */
-export const CANARY_P_WARN = 0.05;
-export const CANARY_P_CRITICAL = 0.01;
+/**
+ * ...and unlikely by chance. How unlikely depends on whether ANYONE logged
+ * again straight away. Nobody at all is what a freeze looks like (Android
+ * 1.6.0: 0 of 16), so 1 in 20 is enough. One person who did shows the app can
+ * still do it, so it takes 1 in 100: iOS 1.6.1 was emailed at 1 of 16 (about 1
+ * in 23) on Dec 8 2026, was healthy, and read 11 of 63 five hours later.
+ * The watch looks every hour, so a loose limit gets many chances to be wrong.
+ */
+export const CANARY_P_NONE = { warn: 0.05, critical: 0.01 };
+export const CANARY_P_SOME = { warn: 0.01, critical: 0.001 };
 /** The watch reads Mixpanel hourly; three missed reads and the numbers are stale. */
 export const CANARY_REFRESH_MINUTES = 55;
 export const CANARY_STALE_HOURS = 3;
@@ -230,7 +237,8 @@ function totals(rows: CanaryDaily[]): CanaryTotals {
  *  - CANARY_MIN_LOGGERS people logged a meal on it since yesterday;
  *  - an earlier version on the same platform has CANARY_MIN_BASELINE logger-days.
  * It is "low" when its share is under CANARY_RATIO of the earlier version's
- * and that is unlikely by chance (CANARY_P_WARN; critical under CANARY_P_CRITICAL).
+ * and that is unlikely by chance (CANARY_P_NONE when nobody logged again,
+ * the stricter CANARY_P_SOME when somebody did).
  */
 export function judgeCanary(rows: CanaryDaily[], now: Date): CanaryVersion[] {
   const today = easternDate(now);
@@ -271,9 +279,10 @@ export function judgeCanary(rows: CanaryDaily[], now: Date): CanaryVersion[] {
         else if (t.loggers < CANARY_MIN_LOGGERS) verdict = "few";
         else {
           p = binomialAtMost(t.relog, t.loggers, earlier.share);
-          const low = (t.share ?? 0) < CANARY_RATIO * earlier.share && p < CANARY_P_WARN;
+          const limit = t.relog === 0 ? CANARY_P_NONE : CANARY_P_SOME;
+          const low = (t.share ?? 0) < CANARY_RATIO * earlier.share && p < limit.warn;
           verdict = low ? "low" : "ok";
-          if (low) level = p < CANARY_P_CRITICAL ? "critical" : "warning";
+          if (low) level = p < limit.critical ? "critical" : "warning";
         }
       }
       out.push({ platform, version, firstDay: covered || firstDay > oldest ? firstDay : null, isNew, previous: earlier ?? null, p, verdict, level, ...t });

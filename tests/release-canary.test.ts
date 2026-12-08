@@ -171,6 +171,64 @@ describe("release canary replay, Dec 2 2026 (Android 1.6.0 froze after the first
   });
 });
 
+describe("release canary replay, Dec 7-8 2026 (iOS 1.6.1 was healthy, and was emailed at 1 of 16)", () => {
+  // iOS 1.6.0 as stored in release_canary_daily, Dec 1-6. With Dec 7-8 it was 760 of 2,790 at the email.
+  const IOS_160: [string, number, number][] = [
+    ["2026-12-01", 11, 1],
+    ["2026-12-02", 326, 83],
+    ["2026-12-03", 485, 131],
+    ["2026-12-04", 506, 131],
+    ["2026-12-05", 441, 110],
+    ["2026-12-06", 466, 130],
+    ["2026-12-07", 530, 168],
+  ];
+  const judged = (loggers: number, relog: number, utcHour: number) =>
+    find(
+      [
+        row("2026-11-30", "ios", "1.5.9", 495, 125),
+        ...IOS_160.map(([d, n, k]) => row(d, "ios", "1.6.0", n, k)),
+        row("2026-12-08", "ios", "1.6.1", loggers, relog),
+      ],
+      new Date(`2026-12-08T${String(utcHour).padStart(2, "0")}:00:15Z`),
+      "ios",
+      "1.6.1",
+    );
+
+  it("stays quiet on the numbers that were emailed, and on the read five hours later", () => {
+    const emailed = judged(16, 1, 9);
+    expect(emailed.isNew).toBe(true);
+    expect(emailed.previous?.version).toBe("1.6.0");
+    expect(emailed.p).toBeLessThan(0.05);
+    expect(emailed.verdict).toBe("ok");
+    expect(judged(63, 11, 14).verdict).toBe("ok");
+  });
+
+  it("stays quiet at every hour in between", () => {
+    // Rebuilt from the app's meals table (both platforms, so a few more people than Mixpanel's iOS count).
+    const cuts: [number, number, number][] = [
+      [5, 16, 3],
+      [6, 18, 3],
+      [8, 21, 3],
+      [9, 22, 3],
+      [10, 23, 3],
+      [11, 25, 4],
+      [12, 38, 7],
+      [13, 52, 11],
+      [14, 78, 18],
+    ];
+    for (const [hour, n, k] of cuts) expect(judged(n, k, hour).verdict).toBe("ok");
+  });
+
+  it("would still have fired at the same size if nobody had logged again", () => {
+    expect(judged(15, 0, 9)).toMatchObject({ verdict: "low", level: "critical" });
+  });
+
+  it("still fires when a few people get through a broken build, as a warning first", () => {
+    expect(judged(24, 1, 12)).toMatchObject({ verdict: "low", level: "warning" });
+    expect(judged(40, 1, 13)).toMatchObject({ verdict: "low", level: "critical" });
+  });
+});
+
 describe("judgeCanary edges", () => {
   it("orders versions as numbers: 1.5.10 comes after 1.5.9", () => {
     const base = ["2026-11-25", "2026-11-26", "2026-11-27"].flatMap((d) => [row(d, "ios", "1.5.9", 100, 20), row(d, "ios", "1.5.2", 100, 20)]);

@@ -212,3 +212,12 @@ Every issue gets one grade and a one-line reason (`src/lib/errors/urgency.ts`, p
 - **What no longer emails:** new issues, came back, spiking, server errors that are not Urgent, the stale-user-counts warning, a version that is only "worse than the one before". They stay on the Overview, the Errors tab and in the digest.
 - **The DAD itself being down** can't be emailed from inside the DAD; that is the outside uptime monitor's job.
 - A status change in the drawer reloads the list, because the grade depends on the status.
+
+### Release canary: is a new version behaving? (0135)
+
+A build that freezes after a log throws no error, so the watch also compares behaviour. Hourly, from Mixpanel: of the people who logged a meal on a version since yesterday (Eastern), how many logged another within 45 seconds. Rules in `src/lib/errors/canary.ts`.
+
+- **Judged:** a version in its first 7 days, once 15 people have logged a meal on it, against the newest earlier version on that platform with 60+ logger-days in the last 9 days.
+- **Alerts** when the share is under half the earlier one's and unlikely by chance. If nobody logged again: 1 in 20 (critical 1 in 100). If anybody did: 1 in 100 (critical 1 in 1,000).
+- **Why two limits (2026-12-08):** the first email was a false alarm, iOS 1.6.1 at 1 of 16, healthy and 11 of 63 five hours later. The real freeze (Android 1.6.0, Dec 2) was 0 of 16 and still fires at the same hour. Simulated, looking after every 2 new people: a healthy release raises a false alarm about 3-4% of the time, down from about 10%; a full freeze is still caught at 15-16 people. A build where about 5% still get through takes about 22 people instead of 16.
+- **Not compared over the same hours, on purpose.** On Dec 8 the same-day share on 1.6.0 was higher than its 9-day one, so the false alarm would still have fired. On Android the old version empties out within a day, which would have left the real freeze with nothing to compare against.
