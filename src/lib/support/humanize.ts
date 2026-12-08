@@ -149,7 +149,7 @@ Voice calibration. Match these replies Dan actually sent (made-up names and fact
 ${params.voiceSample}
 
 Rules for the edit:
-- Rewrite, don't delete: keep every fact, step, link, amount, date and promise, and whatever the reply asks the customer for. Change the wording, never what Dan is telling them or what he has done.
+- Rewrite, don't delete: keep every fact, step, link, amount, date and promise, and whatever the reply asks the customer for. Change the wording, never what Dan is telling them or what he has done. Never add a claim that something is being fixed, added or worked on.
 - Keep numbered steps as numbered steps, plain text.
 - Keep the greeting ("Hi <name>!" or "Hi <name>,") and the sign-off line exactly: "${params.signoff}".
 - Keep the line near the end telling them they can message Dan anytime and that he reads every email himself. Dan wants it in every reply; reword it if it sounds stiff, never drop it. If the draft ends with a question containing "one thing we could improve", that closing is Dan's exact wording: keep it word for word and add no other closing line.

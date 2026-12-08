@@ -126,7 +126,7 @@ export function hasEnthusiasm(text: string): boolean {
  * humanizer's voice sample. Names and facts are made up.
  */
 export const VOICE_EXAMPLES = `"Hi Jo! I've cancelled your trial, so you won't be charged on July 31. Thanks for giving DreamMe a try, and if you ever have feedback, message me anytime, I read every email myself :)"
-"Hi Jo! Those two numbers should match, so something's off. Could you send me your starting weight and the last weight you logged? I'll check what the app is doing with them & get it fixed. Anything else you notice, just reply here, I read all of these personally!"
+"Hi Jo! Those two numbers should match, so something's off. Could you send me your starting weight and the last weight you logged? I'll check what the app is doing with them & get back to you. Anything else you notice, just reply here, I read all of these personally!"
 "Hi Jo, sorry about the double charge. I've refunded the second one, so it should be back on your card in a few days. We're a tiny team & I read every email myself, so if anything else feels off, tell me!"`;
 
 /**
@@ -367,6 +367,15 @@ Answer the refund ask fully first. The question is never a condition of getting 
 Exceptions, where "ask_exit_question" is false and both drafts use the normal closing line: they already said why they are leaving or what they didn't like, even in half a sentence ("the scanner kept getting meals wrong", "I don't use it", "too expensive"); it is our billing mistake, a double charge, or a failed or past-due charge; they are angry or distressed, or mention a health reason; or it was already asked earlier in the conversation.
 If they are answering the question, thank them briefly and specifically: no pitch, no defending, no promised fix.`;
 
+/**
+ * 2026-12-07: a draft told someone a missing food "is getting added to the list
+ * right now". Nothing it was given said so. The Discord support agent's brief
+ * (agent-departments/departments/support.md) has the same rule; change both.
+ */
+export const UNCONFIRMED_WORK_GUIDANCE = `WORK ON THE APP: you do not know what is being built, fixed or added, and nobody has started on this because they wrote in. Never say or imply that something has been, is being or will be fixed, added, improved or built, that the team is on it, or that it has been passed to anyone, and never confirm that a problem is widespread or already known. This covers soft versions too: "we're filling the gaps", "we're working on it", "it's on our list", "coming soon". The only exception is something Dan already said himself earlier in this conversation.
+What a draft can say: that Dan will look into it, what he needs from them to do that, and how to do it in the app today if you were told how. For an idea, thank them for it and say he'll think about it.
+This is about the app only. Cancelling and refunding follow the platform guidance.`;
+
 export async function triageThread(params: {
   subject: string | null;
   fromEmail: string | null;
@@ -427,6 +436,8 @@ Voice rules (strict):
 - Never promise features or timelines. Never give medical advice; suggest talking to their provider for dosing/medical questions.
 - If the user asked a how-to question, answer it concretely.
 - The two drafts should be genuinely different takes (e.g. one very short, one that explains a little more), not paraphrases.
+
+${UNCONFIRMED_WORK_GUIDANCE}
 
 ${EXIT_QUESTION_GUIDANCE}
 

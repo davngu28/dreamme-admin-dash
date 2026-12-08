@@ -37,6 +37,7 @@ const user = (o: Partial<UserFacts> = {}): UserFacts => ({
   journeyStage: "already_on",
   language: null,
   suppressed: false,
+  awaitingReply: false,
   foodLogged: false,
   foodToday: false,
   shotLogged: false,
@@ -89,6 +90,11 @@ describe("trial-emails: decide", () => {
     expect(decide("day0", "active", user({ suppressed: true }))).toEqual({ send: false, reason: "unsubscribed" });
     expect(decide("day0", "active", user({ language: "de" }))).toEqual({ send: false, reason: "not_english" });
     expect(decide("day0", "active", user({ language: "en" })).send).toBe(true);
+  });
+  it("sends nothing while they are waiting on a support reply", () => {
+    for (const kind of ["day0", "day1"] as const) {
+      expect(decide(kind, "active", user({ awaitingReply: true }))).toEqual({ send: false, reason: "open_support" });
+    }
   });
   it("emails auto-renew-off trialists in the status-aware version", () => {
     expect(decide("day0", "auto_renew_off", user())).toMatchObject({ send: true, cancelled: true, cta: "food" });
