@@ -139,7 +139,8 @@ export function ReleaseCanary({ versions, stale, isMobile }: { versions: CanaryV
       <p style={{ font: "400 12.5px/1.55 var(--font-ui)", color: "var(--ink-3)", margin: "10px 2px 0", maxWidth: "78ch" }}>
         Of the people who logged a meal since yesterday (Eastern), how many logged another within {RELOG_WINDOW_SECONDS} seconds. A build that freezes after a
         log throws no error, but this drops to zero. A version is checked for its first {CANARY_NEW_DAYS} days, once {CANARY_MIN_LOGGERS} people have logged
-        on it, against the version before it over the last 9 days. Only the meal number raises an alert; the other two columns are for reading alongside it.
+        on it, against the version before it over the last 9 days. Nobody logging again raises an alert quickly; if even one person did, the drop has to be
+        much clearer. Only the meal number raises an alert; the other two columns are for reading alongside it.
         Android versions before 1.5.6 sent no session counts.
       </p>
     </section>
