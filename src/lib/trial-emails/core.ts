@@ -115,6 +115,8 @@ export interface UserFacts {
   journeyStage: string | null;
   language: string | null;
   suppressed: boolean;
+  /** they wrote to support and we have not answered yet */
+  awaitingReply: boolean;
   /** a meal logged since trial start */
   foodLogged: boolean;
   /** a meal logged on trial day 2 (20h+ after the start): the day-1 email's "today" */
@@ -148,6 +150,7 @@ export function decide(kind: EmailKind, status: TrialStatus, u: UserFacts): Deci
   if (status === "refunded") return { send: false, reason: "refunded" };
   if (!u.email || !EMAIL_RE.test(u.email)) return { send: false, reason: "no_email" };
   if (u.suppressed) return { send: false, reason: "unsubscribed" };
+  if (u.awaitingReply) return { send: false, reason: "open_support" };
   if (u.language && !/^en\b/i.test(u.language)) return { send: false, reason: "not_english" };
 
   const aboutToStart = u.journeyStage === "about_to_start";

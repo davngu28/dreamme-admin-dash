@@ -41,6 +41,7 @@ import {
   fetchNewTrials,
   getConfig,
   insertAssignment,
+  isAwaitingReply,
   isSuppressed,
   markMissed,
   NO_ACTIVITY,
@@ -136,6 +137,7 @@ async function handleGET(req: Request) {
           journeyStage: u?.glp1_journey_stage ?? row.journey_stage,
           language: u?.language ?? null,
           suppressed: u?.email ? await isSuppressed(u.email) : false,
+          awaitingReply: u?.email ? await isAwaitingReply(u.id, u.email) : false,
           ...act,
         });
         if (!d.send) {

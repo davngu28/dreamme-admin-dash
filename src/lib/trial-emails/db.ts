@@ -146,6 +146,20 @@ export async function isSuppressed(email: string): Promise<boolean> {
   return rows.length > 0;
 }
 
+/**
+ * Is this person waiting on us in the Support Inbox? 2026-12-07: a cheerful
+ * day-1 email landed 25 minutes after a complaint and read as our answer to it.
+ * Matches the account or the address, since either can be missing on a thread.
+ */
+export async function isAwaitingReply(userId: string, email: string): Promise<boolean> {
+  const q = (v: string) => `"${v.replace(/["\\]/g, "")}"`;
+  const who = `(resolved_app_user_id.eq.${q(userId)},counterpart_email.eq.${q(email.toLowerCase())})`;
+  const rows = await spGet<unknown[]>(
+    `support_threads?select=id&status=in.(new,drafts_ready)&last_inbound_at=not.is.null&or=${encodeURIComponent(who)}&limit=1`,
+  );
+  return rows.length > 0;
+}
+
 export async function suppress(email: string, appUserId: string | null, reason = "unsubscribe") {
   await spPost("email_suppressions", [{ email: email.toLowerCase(), reason, source: EXPERIMENT, app_user_id: appUserId }], {
     onConflict: "email",
