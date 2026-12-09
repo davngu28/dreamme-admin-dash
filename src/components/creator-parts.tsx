@@ -4,7 +4,7 @@
 
 import * as React from "react";
 import { CategoryTag, SourceTag, type Family } from "./porcelain";
-import type { CreatorVideo, PipelineCreator, Stage } from "@/lib/creative-pipeline";
+import { ROSTER_STAGES, type CreatorVideo, type PipelineCreator, type Stage } from "@/lib/creative-pipeline";
 
 // Text over video is always light on a dark scrim, in both themes.
 export const SCRIM = "linear-gradient(to top, rgba(0,0,0,0.72), rgba(0,0,0,0))";
@@ -15,12 +15,20 @@ export const SOURCE_LABEL: Record<string, string> = {
   sideshift: "Sideshift", trybe: "Trybe", kora: "Kora", instagram: "Instagram", tiktok: "TikTok", unknown: "Source unknown",
 };
 export const STAGE_LABEL: Record<Stage, string> = {
-  applied: "Applied", call_booked: "Call booked", yes: "Yes", maybe: "Maybe", passed: "Pass", no_show: "No-show",
+  applied: "Applied", call_booked: "Call booked", yes: "Yes", maybe: "Maybe",
+  signed: "Signed", video_in: "Video in", not_fit: "Not a fit", passed: "Pass", no_show: "No-show",
 };
 export const VERDICTS: { stage: Stage; family: Family }[] = [
   { stage: "yes", family: "success" },
   { stage: "maybe", family: "warning" },
   { stage: "passed", family: "neutral" },
+  { stage: "no_show", family: "danger" },
+];
+/** Shown instead of Yes / Maybe / Pass once the call has happened. */
+export const AFTER_CALL: { stage: Stage; family: Family }[] = [
+  { stage: "signed", family: "success" },
+  { stage: "video_in", family: "info" },
+  { stage: "not_fit", family: "neutral" },
   { stage: "no_show", family: "danger" },
 ];
 
@@ -126,16 +134,18 @@ export function ProfileLinks({ c }: { c: PipelineCreator }) {
 export function VerdictBar({ c, placeholder, onPatch }: { c: PipelineCreator; placeholder: string; onPatch: (patch: CreatorPatch) => void }) {
   const [notes, setNotes] = React.useState(c.notes ?? "");
   React.useEffect(() => setNotes(c.notes ?? ""), [c.notes]);
+  const callOver = !!c.call_at && Date.parse(c.call_end_at ?? c.call_at) <= Date.now();
+  const afterCall = callOver || ROSTER_STAGES.includes(c.stage);
   return (
     <div style={{ marginTop: 14, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-      {VERDICTS.filter((v) => v.stage !== "no_show" || c.call_at).map(({ stage, family }) => {
+      {(afterCall ? AFTER_CALL : VERDICTS.filter((v) => v.stage !== "no_show" || c.call_at)).map(({ stage, family }) => {
         const on = c.stage === stage;
         return (
           <button
             key={stage}
             type="button"
             aria-pressed={on}
-            onClick={() => onPatch({ stage: on ? (c.call_at ? "call_booked" : "applied") : stage })}
+            onClick={() => onPatch({ stage: on ? (afterCall ? "yes" : c.call_at ? "call_booked" : "applied") : stage })}
             style={{
               font: "600 12.5px var(--font-ui)", borderRadius: 10, padding: "6px 13px", cursor: "pointer",
               background: on ? `var(--${family}-soft)` : "var(--surface)", color: on ? `var(--${family}-text)` : "var(--ink-2)",

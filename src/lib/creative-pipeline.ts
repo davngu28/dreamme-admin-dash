@@ -6,7 +6,10 @@
 
 import type { CreatorReview, QueueRun } from "./creator-queue";
 
-export const STAGES = ["applied", "call_booked", "yes", "maybe", "passed", "no_show"] as const;
+/** Before a call: applied, call_booked, then yes / maybe / passed / no_show.
+ *  After a call (the roster): signed, video_in (first video delivered), not_fit. */
+export const STAGES = ["applied", "call_booked", "yes", "maybe", "signed", "video_in", "not_fit", "passed", "no_show"] as const;
+export const ROSTER_STAGES: readonly Stage[] = ["signed", "video_in", "not_fit"];
 export type Stage = (typeof STAGES)[number];
 export type Track = "ugc" | "paid_ads" | "both";
 

@@ -23,9 +23,9 @@ const GROUPS: { key: QueueGroup; title: string; note: string }[] = [
 ];
 const DECISIONS: { key: string; label: string; stages: Stage[] }[] = [
   { key: "open", label: "To decide", stages: ["applied", "call_booked"] },
-  { key: "yes", label: "Yes", stages: ["yes"] },
+  { key: "yes", label: "Yes", stages: ["yes", "signed", "video_in"] },
   { key: "maybe", label: "Maybe", stages: ["maybe"] },
-  { key: "passed", label: "Pass", stages: ["passed", "no_show"] },
+  { key: "passed", label: "Pass", stages: ["passed", "no_show", "not_fit"] },
 ];
 
 const when = (iso: string) => {
