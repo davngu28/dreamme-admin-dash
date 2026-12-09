@@ -7,7 +7,8 @@
  * from, which program, and a few of their videos that play on hover.
  * Rows are loaded by DreamMe\Claude tools\creative-pipeline; only the rating,
  * verdict and notes are edited here. The Applicants view (CreatorApplicants)
- * is the graded list of people waiting on an answer.
+ * is the graded list of people waiting on an answer, and the Inbox view
+ * (CreatorInbox) is who wrote to us last on Sideshift, Trybe and Kora.
  */
 
 import * as React from "react";
@@ -16,9 +17,11 @@ import { useToast } from "./ui";
 import { ErrorBanner, FilterPill, InfoWell, Segmented } from "./porcelain";
 import { BACKDROP, linkStyle, PLATFORM, ProfileLinks, SOURCE_LABEL, SourceAndProgram, STAGE_LABEL, VerdictBar, VideoTile, viewsLabel, type CreatorPatch } from "./creator-parts";
 import { ApplicantRow, ApplicantsView } from "./CreatorApplicants";
+import { CreatorInbox } from "./CreatorInbox";
 import { useIsMobile } from "@/lib/useIsMobile";
 import type { PipelineCreator, Stage } from "@/lib/creative-pipeline";
 import { queueOrder, type QueueRun } from "@/lib/creator-queue";
+import { waitingCount, type InboxCheck, type InboxThread } from "@/lib/creator-inbox";
 
 const RATINGS = [10, 9, 8, 7, 6, 5, 4, 3, 2, 1];
 
@@ -175,7 +178,7 @@ function CreatorRow({
   );
 }
 
-export function CreatorPipeline() {
+export function CreatorPipeline({ onInboxCount }: { onInboxCount?: (n: number) => void }) {
   const phone = useIsMobile();
   const [creators, setCreators] = React.useState<PipelineCreator[] | null>(null);
   const [queueRun, setQueueRun] = React.useState<QueueRun | null>(null);
@@ -185,7 +188,44 @@ export function CreatorPipeline() {
   const [source, setSource] = React.useState("all");
   const [now, setNow] = React.useState(() => Date.now());
   const [viewer, setViewer] = React.useState<{ id: string; index: number; applicant?: boolean } | null>(null);
+  const [inbox, setInbox] = React.useState<{ threads: InboxThread[]; checks: InboxCheck[] } | null>(null);
+  const [inboxError, setInboxError] = React.useState<string | null>(null);
   const toast = useToast();
+
+  const loadInbox = React.useCallback(async () => {
+    try {
+      const res = await fetch("/api/creator-inbox", { cache: "no-store" });
+      const j = await res.json();
+      if (!j.ok) throw new Error(j.error || `HTTP ${res.status}`);
+      setInbox({ threads: j.threads, checks: j.checks });
+      setInboxError(null);
+    } catch (e) {
+      setInboxError(e instanceof Error ? e.message : String(e));
+    }
+  }, []);
+  React.useEffect(() => {
+    loadInbox();
+    const t = setInterval(() => { if (!document.hidden) loadInbox(); }, 60_000);
+    return () => clearInterval(t);
+  }, [loadInbox]);
+  const waiting = inbox ? waitingCount(inbox.threads) : null;
+  React.useEffect(() => { if (waiting != null) onInboxCount?.(waiting); }, [waiting, onInboxCount]);
+
+  const markDone = async (t: InboxThread, done: boolean) => {
+    const apply = (done_at: string | null) =>
+      setInbox((b) => b && { ...b, threads: b.threads.map((x) => (x.source === t.source && x.thread_id === t.thread_id ? { ...x, done_at } : x)) });
+    const done_at = done ? t.last_at : null;
+    apply(done_at);
+    try {
+      const res = await fetch("/api/creator-inbox", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source: t.source, thread_id: t.thread_id, done_at }) });
+      const j = await res.json();
+      if (!j.ok) throw new Error(j.error || `HTTP ${res.status}`);
+    } catch (e) {
+      apply(t.done_at);
+      console.error("creator-inbox save failed", e);
+      toast(`Couldn't save that for ${t.name}. Try again.`);
+    }
+  };
 
   React.useEffect(() => {
     (async () => {
@@ -256,8 +296,9 @@ export function CreatorPipeline() {
               onChange={setView}
               options={[
                 { value: "today", label: `${phone ? "Calls" : "Calls today"} (${todays.length})` },
-                { value: "applicants", label: `Applicants (${queue.filter((c) => c.stage === "applied" || c.stage === "call_booked").length})` },
-                { value: "all", label: `${phone ? "All" : "All creators"} (${all.length})` },
+                { value: "inbox", label: `Inbox${waiting == null ? "" : ` (${waiting})`}` },
+                { value: "applicants", label: phone ? "Applicants" : `Applicants (${queue.filter((c) => c.stage === "applied" || c.stage === "call_booked").length})` },
+                { value: "all", label: phone ? "All" : `All creators (${all.length})` },
               ]}
             />
             {view === "today" && todays.length > 0 && (
@@ -280,7 +321,9 @@ export function CreatorPipeline() {
               ))}
             </div>
           )}
-          {view === "applicants" ? (
+          {view === "inbox" ? (
+            <CreatorInbox threads={inbox?.threads ?? null} checks={inbox?.checks ?? []} error={inboxError} now={now} onDone={markDone} />
+          ) : view === "applicants" ? (
             <ApplicantsView queue={queue} run={queueRun} now={now} onPatch={patch} onOpenVideo={(c, index) => setViewer({ id: c.id, index, applicant: true })} />
           ) : shown.length === 0 ? (
             <InfoWell>

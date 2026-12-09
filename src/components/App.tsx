@@ -97,6 +97,8 @@ export function App() {
   const [supportUnread, setSupportUnread] = React.useState(0);
   // Threads unanswered >24h: red "!" + Support Inbox pinned to the top.
   const [supportAttention, setSupportAttention] = React.useState(0);
+  // Creators waiting on a reply (Creator Pipeline, Inbox view).
+  const [creatorWaiting, setCreatorWaiting] = React.useState(0);
 
   // Hydrate from storage after mount to avoid SSR/CSR mismatch
   React.useEffect(() => {
@@ -239,7 +241,7 @@ export function App() {
     };
   }, [authed, refresh]);
 
-  // Poll the support unread count for the sidebar badge (admin only).
+  // Poll the support unread and creator inbox counts for the sidebar badges (admin only).
   React.useEffect(() => {
     if (!authed || role !== "admin") return;
     let cancelled = false;
@@ -257,6 +259,11 @@ export function App() {
         if (!cancelled && body?.ok && typeof body.needsAttentionCount === "number") {
           setSupportAttention(body.needsAttentionCount);
         }
+      } catch {}
+      try {
+        const res = await fetch("/api/creator-inbox?countOnly=1", { cache: "no-store" });
+        const body = (await res.json().catch(() => null)) as { ok?: boolean; waiting?: number } | null;
+        if (!cancelled && body?.ok && typeof body.waiting === "number") setCreatorWaiting(body.waiting);
       } catch {}
     };
     poll();
@@ -443,7 +450,7 @@ export function App() {
   } else if (current === "creator-leads") {
     screen = role === "admin" ? <CreatorLeads /> : <ComingSoon item={currentItem} />;
   } else if (current === "creator-pipeline") {
-    screen = role === "admin" ? <CreatorPipeline /> : <ComingSoon item={currentItem} />;
+    screen = role === "admin" ? <CreatorPipeline onInboxCount={setCreatorWaiting} /> : <ComingSoon item={currentItem} />;
   } else if (current === "reviews") {
     screen = role === "admin" ? <StoreReviews isAdmin /> : <ComingSoon item={currentItem} />;
   } else if (current === "support") {
@@ -471,7 +478,7 @@ export function App() {
         setViewAs={setViewAs}
         mobilePipelineMode={mobilePipelineMode}
         setMobilePipelineMode={setMobilePipelineMode}
-        badges={supportUnread > 0 ? { support: supportUnread } : undefined}
+        badges={{ support: supportUnread, "creator-pipeline": creatorWaiting }}
         alerts={supportAttention > 0 ? { support: true } : undefined}
       >
         {screen}
