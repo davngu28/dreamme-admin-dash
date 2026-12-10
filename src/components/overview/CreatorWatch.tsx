@@ -13,7 +13,6 @@ import type { RosterRef } from "@/lib/creator-tracker";
 import type { WatchPayload, WatchVideo } from "@/lib/creator-watch-data";
 import { fmtCompact, relTime } from "./shared";
 
-const SHOWN = 6;
 const small: React.CSSProperties = { font: "400 12px/1.5 var(--font-ui)", color: "var(--ink-3)" };
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/New_York" });
 const quiet: React.CSSProperties = {
@@ -54,7 +53,9 @@ export function CreatorWatch({ watch, pickList, onChanged, isMobile }: { watch: 
   };
   const answer = (v: WatchVideo, status: "ours" | "not_ours" | "pending") => act(`${v.id}:${status}`, () => send("PATCH", { id: v.id, status }));
 
-  const pending = showAll ? watch.pending : watch.pending.slice(0, SHOWN);
+  // Lead with the videos that mention DreamMe; the rest (her news videos, mostly) stay folded until asked for.
+  const likely = watch.pending.filter((v) => v.likely_ours);
+  const others = watch.pending.filter((v) => !v.likely_ours);
   const lastChecked = watch.accounts.map((a) => a.last_checked_at).filter(Boolean).sort().pop() ?? null;
 
   return (
@@ -79,16 +80,29 @@ export function CreatorWatch({ watch, pickList, onChanged, isMobile }: { watch: 
               {watch.accounts.length ? "Nothing to answer. New videos show up here the day after they are posted." : "No accounts are watched yet."}
             </div>
           ) : (
-            <ul style={{ listStyle: "none", margin: "12px 0 0", padding: 0, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 14 }}>
-              {pending.map((v) => (
-                <Candidate key={v.id} v={v} busy={busy} onAnswer={answer} isMobile={isMobile} />
-              ))}
-            </ul>
-          )}
-          {watch.pending.length > SHOWN && (
-            <button style={{ ...textButton, marginTop: 12 }} onClick={() => setShowAll(!showAll)}>
-              {showAll ? "Show fewer" : `Show all ${watch.pending.length}`}
-            </button>
+            <>
+              {likely.length > 0 ? (
+                <ul style={listStyle}>
+                  {likely.map((v) => (
+                    <Candidate key={v.id} v={v} busy={busy} onAnswer={answer} isMobile={isMobile} />
+                  ))}
+                </ul>
+              ) : (
+                <div style={{ ...small, marginTop: 14, color: "var(--ink-2)" }}>No new video mentions DreamMe.</div>
+              )}
+              {others.length > 0 && (
+                <button style={{ ...textButton, marginTop: 12 }} onClick={() => setShowAll(!showAll)} aria-expanded={showAll}>
+                  {showAll ? "Hide the others" : `Show all (${others.length} more that don't mention DreamMe)`}
+                </button>
+              )}
+              {showAll && others.length > 0 && (
+                <ul style={listStyle}>
+                  {others.map((v) => (
+                    <Candidate key={v.id} v={v} busy={busy} onAnswer={answer} isMobile={isMobile} />
+                  ))}
+                </ul>
+              )}
+            </>
           )}
 
           {watch.decided.length > 0 && (
@@ -123,6 +137,7 @@ export function CreatorWatch({ watch, pickList, onChanged, isMobile }: { watch: 
   );
 }
 
+const listStyle: React.CSSProperties = { listStyle: "none", margin: "12px 0 0", padding: 0, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 14 };
 const firstLine = (s: string | null) => (s ? s.split("\n")[0].trim().slice(0, 160) : null);
 
 function Candidate({ v, busy, onAnswer, isMobile }: { v: WatchVideo; busy: string | null; onAnswer: (v: WatchVideo, s: "ours" | "not_ours") => void; isMobile: boolean }) {
