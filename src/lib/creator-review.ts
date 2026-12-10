@@ -142,6 +142,13 @@ export function withDecisions(members: TeamMember[], subs: Submission[]): TeamMe
 }
 
 /** "Version 2" when the platform numbers them and this isn't the first. */
+/** What the player box says when we have no copy of the video. Copies are made only for videos
+ *  waiting on Dan, at the 8 AM / 8 PM refresh; decided ones are watched on the platform. */
+export function noCopyText(s: Pick<Submission, "source" | "status">, platform: string): string {
+  if (s.status === "pending") return `This video shows up here after the next refresh (8 AM or 8 PM). Until then, watch it on ${platform}.`;
+  return `Watch this one on ${platform}. Copies are kept only for videos waiting on you.`;
+}
+
 export function versionLabel(s: Submission): string | null {
   if (s.version && s.version > 1) return `Version ${s.version}`;
   if (s.revises_id) return "New version";
