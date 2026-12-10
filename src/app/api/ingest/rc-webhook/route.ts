@@ -9,7 +9,8 @@
  * Attribution:
  *   1. subscriber_attributes.creator_code (set by the iOS app's creator-code
  *      field) — matched case-insensitively against clippers.code.
- *      offer_code is honored as a fallback key (harmless, future-proof).
+ *      offer_code is a fallback only when it IS a clipper's code: it normally
+ *      carries a store offer name ("FREE-TRIAL-7-DAYS"), not a creator.
  *   2. Renewals rarely re-carry the code, so events inherit clipper_id from
  *      any earlier attributed event on the same original_transaction_id.
  *
@@ -66,19 +67,24 @@ interface RcWebhookEvent {
   subscriber_attributes?: Record<string, { value?: unknown } | undefined>;
 }
 
-function extractCreatorCode(ev: RcWebhookEvent): string | null {
+/** The code the subscriber typed in the app, or null. */
+function extractAppCode(ev: RcWebhookEvent): string | null {
   // The iOS app (1.3.9 creator-referral system) sets
   // subscriber_attributes.referral_code. `creator_code` kept as a fallback
-  // for any legacy events; offer_code last. Codes are stored UPPERCASE.
+  // for any legacy events. Codes are stored UPPERCASE.
   const attrs = ev.subscriber_attributes ?? {};
   for (const key of ["referral_code", "creator_code"]) {
     const v = attrs[key]?.value;
     if (typeof v === "string" && v.trim()) return v.trim().toUpperCase();
   }
-  if (typeof ev.offer_code === "string" && ev.offer_code.trim()) {
-    return ev.offer_code.trim().toUpperCase();
-  }
   return null;
+}
+
+async function clipperIdForCode(code: string): Promise<string | null> {
+  const rows = await sbGet<Pick<ClipperRow, "id">[]>(
+    `clippers?code=eq.${encodeURIComponent(code)}&select=id&limit=1`,
+  );
+  return rows[0]?.id ?? null;
 }
 
 function extractInstallId(ev: RcWebhookEvent): string | null {
@@ -90,16 +96,24 @@ function extractInstallId(ev: RcWebhookEvent): string | null {
   return typeof v === "string" && v.trim() ? v.trim().slice(0, 64) : null;
 }
 
-async function resolveClipperId(
-  creatorCode: string | null,
-  originalTransactionId: string | null,
-): Promise<string | null> {
-  if (creatorCode) {
-    const rows = await sbGet<Pick<ClipperRow, "id">[]>(
-      `clippers?code=eq.${encodeURIComponent(creatorCode)}&select=id&limit=1`,
-    );
-    if (rows[0]) return rows[0].id;
-  }
+async function resolveAttribution(
+  ev: RcWebhookEvent,
+): Promise<{ creatorCode: string | null; clipperId: string | null }> {
+  const appCode = extractAppCode(ev);
+  const offerCode = typeof ev.offer_code === "string" ? ev.offer_code.trim().toUpperCase() : "";
+  const candidate = appCode ?? (offerCode || null);
+  const byCode = candidate ? await clipperIdForCode(candidate) : null;
+  // A typed code is kept even before its clippers row exists (earnings join on
+  // the code). An offer name is only a creator code when a clipper has it; the
+  // raw value stays in rc_events.offer_code either way.
+  const creatorCode = appCode ?? (byCode ? candidate : null);
+  return {
+    creatorCode,
+    clipperId: byCode ?? (await inheritedClipperId(ev.original_transaction_id ?? null)),
+  };
+}
+
+async function inheritedClipperId(originalTransactionId: string | null): Promise<string | null> {
   if (originalTransactionId) {
     const rows = await sbGet<{ clipper_id: string | null }[]>(
       `rc_events?original_transaction_id=eq.${encodeURIComponent(originalTransactionId)}` +
@@ -137,12 +151,13 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true, skipped: ev.type });
   }
 
-  const creatorCode = extractCreatorCode(ev);
-  let clipperId: string | null = null;
+  let creatorCode: string | null;
+  let clipperId: string | null;
   try {
-    clipperId = await resolveClipperId(creatorCode, ev.original_transaction_id ?? null);
+    ({ creatorCode, clipperId } = await resolveAttribution(ev));
   } catch {
     // Attribution lookup failure must not drop the event — store unattributed.
+    creatorCode = extractAppCode(ev);
     clipperId = null;
   }
 

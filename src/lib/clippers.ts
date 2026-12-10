@@ -6,8 +6,9 @@
  * Deal rules (confirmed 2026-07-09):
  *   - Clipper earns revshare_pct (default 20%) of NET-of-Apple proceeds:
  *     price_usd × (1 − commission% − tax%) per the RC webhook payload.
- *   - Earned on initial + renewal payments, capped 12 months after the
- *     subscriber's first attributed charge.
+ *   - Earned on initial + renewal payments in the 12 months from the
+ *     subscriber's first attributed charge. The renewal that starts year two
+ *     is NOT included (see revshareWindowEnd).
  *   - Each payment becomes payable 30 days after it posts, unless refunded
  *     (CANCELLATION w/ cancel_reason CUSTOMER_SUPPORT; REFUND_REVERSED undoes).
  */
@@ -221,6 +222,23 @@ function netOfStore(price: number, commission: number | null, tax: number | null
   return price * Math.max(0, 1 - c - t);
 }
 
+/**
+ * First moment that no longer earns: 12 calendar months after the first
+ * charge, minus one day. A yearly plan's second payment lands on the
+ * anniversary, and the App Store may charge up to 24 hours before a period
+ * ends, so the last day is left out. No monthly, quarterly or yearly payment
+ * that belongs to year one falls on it.
+ */
+export function revshareWindowEnd(firstChargeAt: string): Date {
+  const first = new Date(firstChargeAt);
+  const end = new Date(first);
+  end.setUTCMonth(end.getUTCMonth() + REVSHARE_MONTHS_CAP);
+  // Feb 29 rolls over to Mar 1: pull it back to Feb 28.
+  if (end.getUTCDate() !== first.getUTCDate()) end.setUTCDate(0);
+  end.setUTCDate(end.getUTCDate() - 1);
+  return end;
+}
+
 export function computeEarnings(
   events: RcEventRow[],
   revsharePct: number,
@@ -283,9 +301,7 @@ export function computeEarnings(
 
     // 12-month cap from the subscriber's first attributed charge.
     const first = firstChargeAt.get(orig) ?? e.event_at;
-    const capMs =
-      new Date(first).getTime() + REVSHARE_MONTHS_CAP * 30.44 * 86_400_000;
-    if (new Date(e.event_at).getTime() > capMs) continue;
+    if (new Date(e.event_at).getTime() >= revshareWindowEnd(first).getTime()) continue;
 
     const price = Number(e.price_usd) || 0;
     const net = netOfStore(price, e.commission_percentage, e.tax_percentage);
