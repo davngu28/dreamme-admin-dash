@@ -285,7 +285,23 @@ export function CreatorPipeline({ onInboxCount }: { onInboxCount?: (n: number) =
     }
   };
 
+  const saveTeamNote = async (m: TeamMember, note: string | null) => {
+    const same = (x: TeamMember) => x.source === m.source && x.member_id === m.member_id && x.team === m.team;
+    const apply = (n: string | null) => setTeam((t) => t && { ...t, members: t.members.map((x) => (same(x) ? { ...x, note: n } : x)) });
+    apply(note);
+    try {
+      const res = await fetch("/api/creator-team", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source: m.source, member_id: m.member_id, team: m.team, note }) });
+      const j = await res.json().catch(() => ({}));
+      if (!j.ok) throw new Error(String(j.error ?? res.status));
+    } catch (e) {
+      apply(m.note);
+      console.error("creator-team note save failed", e);
+      toast(`Couldn't save the note for ${m.name}. Try again.`);
+    }
+  };
+
   const rows = creators ?? [];
+  const byId = new Map(rows.map((c) => [c.id, c]));
   const queue = queueOrder(rows);
   // Applicants who left the platform's list before anyone acted on them are history, not pipeline.
   const all = rows.filter((c) => !(c.queue_status === "gone" && !c.call_at && c.stage === "applied"));
@@ -348,7 +364,17 @@ export function CreatorPipeline({ onInboxCount }: { onInboxCount?: (n: number) =
             </div>
           )}
           {view === "team" ? (
-            <CreatorTeam members={team?.members ?? null} checks={team?.checks ?? []} error={teamError} now={now} />
+            <CreatorTeam
+              members={team?.members ?? null}
+              checks={team?.checks ?? []}
+              error={teamError}
+              now={now}
+              act={{
+                card: (m) => (m.pipeline_id ? byId.get(m.pipeline_id) : undefined),
+                onOpenVideo: (c, index, applicant) => setViewer({ id: c.id, index, applicant }),
+                onNote: saveTeamNote,
+              }}
+            />
           ) : view === "inbox" ? (
             <CreatorInbox threads={inbox?.threads ?? null} checks={inbox?.checks ?? []} error={inboxError} now={now} onDone={markDone} />
           ) : view === "applicants" ? (
