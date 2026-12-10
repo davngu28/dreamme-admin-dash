@@ -24,7 +24,6 @@ const PLATFORM_LABEL: Record<string, string> = { tiktok: "TikTok", instagram: "I
 const PLATFORM_SHORT: Record<string, string> = { tiktok: "TikTok", instagram: "IG", facebook: "FB", youtube: "YT" };
 const SOURCE_LABEL: Record<string, string> = { sideshift: "Sideshift", trybe: "Trybe", kora: "Kora", manual: "By hand" };
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const CHART_HEIGHT = 120;
 const TOP_SHOWN = 12;
 
 const small: React.CSSProperties = { font: "400 12px/1.5 var(--font-ui)", color: "var(--ink-3)" };
@@ -72,7 +71,7 @@ export function CreatorsPanel({ onNavigate, refreshKey }: { onNavigate: (id: Das
       family="accent"
       icon="UserOutline"
       title="Creators"
-      meta={data ? freshness(data.asOf) : undefined}
+      meta={data && !isMobile ? freshness(data.asOf) : undefined}
       right={
         <span style={{ display: "inline-flex", alignItems: "center", gap: 14 }}>
           <Segmented size="sm" value={win} onChange={(v) => setWin(v as WinKey)} options={[{ value: "d14", label: "14 days" }, { value: "d30", label: "30 days" }]} />
@@ -97,9 +96,10 @@ export function CreatorsPanel({ onNavigate, refreshKey }: { onNavigate: (id: Das
       {header}
       {error && <ErrorBanner>Couldn&apos;t refresh creators: {error}</ErrorBanner>}
       <Kpis w={w} data={data} isMobile={isMobile} />
+      {isMobile && <div style={{ ...small, marginTop: 8 }}>{freshness(data.asOf)}</div>}
       <div style={{ display: "grid", gridTemplateColumns: isMobile ? "minmax(0, 1fr)" : "minmax(0, 1fr) 260px", gap: 14, marginTop: 14 }}>
         <Card pad={isMobile ? "16px" : "18px 20px"}>
-          <DailyChart w={w} />
+          <DailyChart w={w} height={isMobile ? 120 : 190} />
         </Card>
         <Rail w={w} data={data} />
       </div>
@@ -118,13 +118,13 @@ function Kpis({ w, data, isMobile }: { w: TrackerWindow; data: TrackerPayload; i
     <StatStrip
       minColWidth={isMobile ? 140 : 160}
       stats={[
-        { label: "Views", value: fmtCompact(w.views.value), note: "on posts made in these days" },
+        { label: "Views", value: fmtCompact(w.views.value), note: "on posts from these days" },
         { label: "Posts", value: fmtNum(w.posts.value), ...delta(w.posts), note: `${fmtNum(w.posts.prev)} the ${w.days} days before` },
         { label: "Creators posting", value: fmtNum(w.creatorsPosting.value), ...delta(w.creatorsPosting), note: `${fmtNum(w.creatorsPosting.prev)} before` },
         {
           label: "Ad videos sent",
           value: fmtNum(s.pending + s.approved + s.other),
-          note: `${s.pending} to review · ${s.approved} approved · ${w.adsLive == null ? "live ads —" : `${w.adsLive} live`}`,
+          note: `${s.pending} to review · ${s.approved} approved`,
         },
         {
           label: "Paid on Sideshift",
@@ -136,7 +136,7 @@ function Kpis({ w, data, isMobile }: { w: TrackerWindow; data: TrackerPayload; i
   );
 }
 
-function DailyChart({ w }: { w: TrackerWindow }) {
+function DailyChart({ w, height }: { w: TrackerWindow; height: number }) {
   const [hover, setHover] = React.useState<number | null>(null);
   const known = w.daily.filter((d) => d.gained != null);
   const max = Math.max(1, ...known.map((d) => d.gained!));
@@ -155,7 +155,7 @@ function DailyChart({ w }: { w: TrackerWindow }) {
         </div>
       </div>
       <div
-        style={{ display: "flex", alignItems: "flex-end", gap: 3, height: CHART_HEIGHT, marginTop: 14, borderBottom: "1px solid var(--chart-grid)" }}
+        style={{ display: "flex", alignItems: "flex-end", gap: 3, height, marginTop: 14, borderBottom: "1px solid var(--chart-grid)" }}
         onMouseLeave={() => setHover(null)}
       >
         {w.daily.map((d, i) => (
@@ -168,7 +168,7 @@ function DailyChart({ w }: { w: TrackerWindow }) {
             {d.gained == null ? (
               <div style={{ width: "100%", height: 10, borderTop: "1px dashed var(--line-2)" }} />
             ) : (
-              <div style={{ width: "100%", height: Math.max(2, (d.gained / max) * (CHART_HEIGHT - 6)), background: "var(--cat-1)", borderRadius: "4px 4px 0 0" }} />
+              <div style={{ width: "100%", height: Math.max(2, (d.gained / max) * (height - 6)), background: "var(--cat-1)", borderRadius: "4px 4px 0 0" }} />
             )}
           </div>
         ))}
@@ -202,6 +202,11 @@ function Rail({ w, data }: { w: TrackerWindow; data: TrackerPayload }) {
         <div style={label}>Views per post</div>
         <div style={{ ...figure, marginTop: 4 }}>{w.avgViewsPerPost == null ? "—" : fmtNum(w.avgViewsPerPost)}</div>
         <div style={small}>{w.avgViewsPerPost == null ? "No posts in these days" : "average, posts made in these days"}</div>
+      </div>
+      <div style={block}>
+        <div style={label}>Ads running</div>
+        <div style={{ ...figure, marginTop: 4 }}>{w.adsLive == null ? "—" : fmtNum(w.adsLive)}</div>
+        <div style={small}>{w.adsLive == null ? "Trybe and Kora report this; not loaded yet" : `from creator videos, ${freshness(data.asOf)}`}</div>
       </div>
       <div style={block}>
         <div style={label}>Sideshift pay</div>
@@ -320,7 +325,7 @@ function CreatorTable({ creators, days, isMobile, onOpen }: { creators: TrackerC
                   <td style={td}>
                     {c.submissions.pending + c.submissions.approved + c.submissions.other === 0
                       ? "–"
-                      : [c.submissions.pending && `${c.submissions.pending} to review`, c.submissions.approved && `${c.submissions.approved} approved`, c.submissions.other && `${c.submissions.other} other`].filter(Boolean).join(" · ")}
+                      : [c.submissions.pending && `${c.submissions.pending} to review`, c.submissions.approved && `${c.submissions.approved} approved`, c.submissions.other && `${c.submissions.other} sent back`].filter(Boolean).join(" · ")}
                   </td>
                   <td style={td}>{payCell(c)}</td>
                   <td style={td}>{c.lastPostAt ? day(c.lastPostAt) : "–"}</td>

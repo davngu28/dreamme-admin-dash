@@ -70,8 +70,8 @@ export async function loadCreatorTracker(now = Date.now()): Promise<TrackerPaylo
   const ssIds = inputs.posts.filter((p) => young(p.posted_at) && isBrandVideo(p.caption ?? p.hook)).map((p) => p.id);
   const manualRows = manual ?? [];
   const [ssSnaps, manualSnaps] = await Promise.all([
-    loadSnapshots(ssIds, now, maxDays),
-    manualRows.length ? soft(loadSnapshots(manualRows.map((m) => m.id), now, maxDays, "creator_manual_post_views")) : Promise.resolve([] as ViewSnapshot[]),
+    loadSnapshots(ssIds, now, maxDays + 1),
+    manualRows.length ? soft(loadSnapshots(manualRows.map((m) => m.id), now, maxDays + 1, "creator_manual_post_views")) : Promise.resolve([] as ViewSnapshot[]),
   ]);
 
   const roster: RosterRef[] = (team ?? []).map((t) => ({ id: `${t.source}:${t.member_id}`, name: t.name, source: t.source }));

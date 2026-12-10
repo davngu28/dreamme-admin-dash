@@ -260,15 +260,17 @@ export function easternWeekday(iso: string): number {
 }
 
 /**
- * Views gained per day over `days`, from daily snapshots. A day on which no
- * post has a snapshot is null (the job did not run), never zero.
+ * Views gained per day over `days`, from daily snapshots. A day is null, never
+ * zero, when it has no snapshot (the job did not run) or the day before has
+ * none (nothing to measure the gain from: the first day after a gap).
  */
 export function gainedSeries(posts: { id: string; postedAt: string | null }[], snapshots: ViewSnapshot[], now: number, days: number) {
   const values = viewTrend(posts, snapshots, now, days);
   const seen = new Set(snapshots.map((s) => s.date));
+  const dayOf = (back: number) => new Date(now - back * DAY).toISOString().slice(0, 10);
   return values.map((v, i) => {
-    const date = new Date(now - (days - 1 - i) * DAY).toISOString().slice(0, 10);
-    return { date, gained: seen.has(date) ? v : null };
+    const back = days - 1 - i;
+    return { date: dayOf(back), gained: seen.has(dayOf(back)) && seen.has(dayOf(back + 1)) ? v : null };
   });
 }
 

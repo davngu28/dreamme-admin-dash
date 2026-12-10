@@ -251,17 +251,17 @@ describe("ad videos", () => {
 });
 
 describe("daily chart", () => {
-  it("leaves a day with no snapshot blank instead of zero", () => {
+  it("leaves a day blank, not zero, when it or the day before has no snapshot", () => {
     const p = { id: "a", postedAt: ago(10) };
-    const snaps = [
-      { post_id: "a", date: isoDay(2), views: 100 },
-      { post_id: "a", date: isoDay(0), views: 160 },
-    ];
+    const snaps = [3, 2, 0].map((d, i) => ({ post_id: "a", date: isoDay(d), views: [100, 130, 190][i] }));
     const s = gainedSeries([p], snaps, NOW, 14);
     expect(s).toHaveLength(14);
+    expect(s.find((d) => d.date === isoDay(2))!.gained).toBe(30);
     expect(s.find((d) => d.date === isoDay(1))!.gained).toBeNull();
-    expect(s.find((d) => d.date === isoDay(0))!.gained).toBe(60);
-    expect(s.find((d) => d.date === isoDay(2))!.gained).toBe(100);
+    // Today follows a missing day: the 60 views could have come over two days.
+    expect(s.find((d) => d.date === isoDay(0))!.gained).toBeNull();
+    // Day 3 is the first snapshot ever: nothing before it to measure from.
+    expect(s.find((d) => d.date === isoDay(3))!.gained).toBeNull();
   });
 
   it("puts a post on its Eastern weekday", () => {
