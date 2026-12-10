@@ -21,6 +21,7 @@ import { sideshiftSource } from "@/lib/viewsources/sideshift";
 import type { SourcePost, ViewSource } from "@/lib/viewsources/types";
 import { withErrorReport } from "@/lib/errors/server-report";
 import { syncSideshiftRoster } from "@/lib/creator-performance-data";
+import { refreshManualPosts } from "@/lib/creator-tracker-data";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -278,7 +279,18 @@ async function handleGET(req: Request) {
     errors.push(`sideshift roster: ${(e as Error).message.slice(0, 200)}`);
   }
 
-  return NextResponse.json({ ok: errors.length === 0, date: today, results, roster, skipped, errors });
+  // Posts added by hand on the Overview (migration 0151). Last, and on its own:
+  // a ScrapeCreators failure here costs only these posts' numbers.
+  let manual: { posts: number; updated: number } | null = null;
+  try {
+    const r = await refreshManualPosts(today);
+    manual = { posts: r.posts, updated: r.updated };
+    errors.push(...r.errors.map((e) => `manual post ${e}`));
+  } catch (e) {
+    errors.push(`manual posts: ${(e as Error).message.slice(0, 200)}`);
+  }
+
+  return NextResponse.json({ ok: errors.length === 0, date: today, results, roster, manual, skipped, errors });
 }
 
 export const GET = withErrorReport("/api/cron/sync-post-views", handleGET);

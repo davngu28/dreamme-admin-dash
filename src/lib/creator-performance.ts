@@ -265,12 +265,17 @@ export function evaluateAlert(videos: PerfVideo[]): CreatorAlert | null {
  * went up inside the window: an old post seen for the first time would
  * otherwise look like a spike.
  */
-export function viewTrend(posts: { id: string; postedAt: string | null }[], snapshots: ViewSnapshot[], now: number): number[] {
+export function viewTrend(
+  posts: { id: string; postedAt: string | null }[],
+  snapshots: ViewSnapshot[],
+  now: number,
+  trendDays = TREND_DAYS,
+): number[] {
   const days: string[] = [];
-  for (let i = TREND_DAYS - 1; i >= 0; i--) days.push(new Date(now - i * DAY).toISOString().slice(0, 10));
+  for (let i = trendDays - 1; i >= 0; i--) days.push(new Date(now - i * DAY).toISOString().slice(0, 10));
   const index = new Map(days.map((d, i) => [d, i]));
   const out = days.map(() => 0);
-  const windowStart = now - TREND_DAYS * DAY;
+  const windowStart = now - trendDays * DAY;
   const byPost = new Map<string, ViewSnapshot[]>();
   for (const s of snapshots) {
     const list = byPost.get(s.post_id);

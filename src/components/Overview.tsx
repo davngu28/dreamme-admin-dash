@@ -34,6 +34,7 @@ import {
 import { fmtMoney, fmtNum, fmtPct, relTime } from "./overview/shared";
 import { ExperimentsPanel } from "./overview/ExperimentsPanel";
 import { CompetitorsPanel } from "./overview/CompetitorsPanel";
+import { CreatorsPanel } from "./overview/CreatorsPanel";
 import { TRIAL_PANEL_ID, TrialInsightPanel, type TrialPanel } from "./overview/TrialInsightPanel";
 import type { TrialInsights } from "@/lib/trial-insights";
 
@@ -49,6 +50,7 @@ type SectionId =
   | "paid"
   | "competitors"
   | "experiments"
+  | "creators"
   | "views"
   | "morning"
   | "today"
@@ -63,6 +65,7 @@ const SECTION_LABELS: Record<SectionId, string> = {
   paid: "Paid",
   competitors: "Competitor ads",
   experiments: "Experiments",
+  creators: "Creators",
   views: "Organic views",
   morning: "This morning’s posts",
   today: "Going out today",
@@ -290,6 +293,8 @@ export function Overview({ onNavigate }: { onNavigate: (id: DashId) => void }) {
   const [loading, setLoading] = React.useState(true);
 
   const [refreshing, setRefreshing] = React.useState(false);
+  // Bumped by the Refresh button only: the Creators card has its own route and skips the 2-minute poll.
+  const [refreshKey, setRefreshKey] = React.useState(0);
   const { hidden, toggle } = useHiddenSections();
   const show = (id: SectionId) => !hidden.has(id);
   // Clicking the yesterday tile or the today tile opens its panel under the row.
@@ -375,6 +380,7 @@ export function Overview({ onNavigate }: { onNavigate: (id: DashId) => void }) {
               busy={refreshing}
               onClick={async () => {
                 setRefreshing(true);
+                setRefreshKey((k) => k + 1);
                 try {
                   await load(true);
                 } finally {
@@ -527,6 +533,8 @@ export function Overview({ onNavigate }: { onNavigate: (id: DashId) => void }) {
           {show("experiments") && (
             <ExperimentsPanel section={data?.experiments ?? null} onNavigate={onNavigate} />
           )}
+
+          {show("creators") && <CreatorsPanel onNavigate={onNavigate} refreshKey={refreshKey} />}
 
           {show("views") && <ViewsPanel views={data?.views ?? null} />}
 

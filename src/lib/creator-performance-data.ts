@@ -26,7 +26,7 @@ const STATS_LOOKBACK_DAYS = 10;
 const isoDay = (t: number) => new Date(t).toISOString().slice(0, 10);
 
 /** Rows, or null when the table is not there yet (migration 0145 not applied). */
-async function soft<T>(p: Promise<T[]>): Promise<T[] | null> {
+export async function soft<T>(p: Promise<T[]>): Promise<T[] | null> {
   try {
     return await p;
   } catch (e) {
@@ -42,14 +42,16 @@ async function loadStats(now: number): Promise<StatsRow[] | null> {
   return rows && latestStats(rows);
 }
 
-async function loadSnapshots(postIds: string[], now: number): Promise<ViewSnapshot[]> {
-  const since = isoDay(now - (TREND_DAYS + 1) * DAY);
-  // 50 posts x 15 days stays under PostgREST's 1000-row page.
+/** Daily snapshots for these posts over the last `days` + 1 days. */
+export async function loadSnapshots(postIds: string[], now: number, days = TREND_DAYS, table = "social_post_views"): Promise<ViewSnapshot[]> {
+  const since = isoDay(now - (days + 1) * DAY);
+  // Keep posts x days under PostgREST's 1000-row page (50 x 15 for the tab, 30 x 31 for a 30-day chart).
+  const per = Math.max(1, Math.floor(1000 / (days + 1)));
   const chunks: string[][] = [];
-  for (let i = 0; i < postIds.length; i += 50) chunks.push(postIds.slice(i, i + 50));
+  for (let i = 0; i < postIds.length; i += per) chunks.push(postIds.slice(i, i + per));
   const pages = await Promise.all(
     chunks.map((ids) =>
-      sbGet<ViewSnapshot[]>("internal", `social_post_views?select=post_id,date,views&post_id=in.(${ids.join(",")})&date=gte.${since}&limit=1000`),
+      sbGet<ViewSnapshot[]>("internal", `${table}?select=post_id,date,views&post_id=in.(${ids.join(",")})&date=gte.${since}&limit=1000`),
     ),
   );
   return pages.flat();
@@ -64,17 +66,33 @@ export interface CreatorPerformancePayload {
   generatedAt: string;
 }
 
-export async function loadCreatorPerformance(now = Date.now()): Promise<CreatorPerformancePayload> {
+/** What the tab is built from, read once. The Overview Creators card reads the same inputs. */
+export interface PerformanceInputs {
+  /** Every Sideshift post (other brands' included; filter with isBrandVideo). */
+  posts: PostRow[];
+  /** Latest roster row per creator; null before migration 0145. */
+  stats: StatsRow[] | null;
+  pipeline: PipelineRef[];
+  /** Newest roster snapshot per source. */
+  asOf: Record<string, string>;
+}
+
+export async function loadPerformanceInputs(now = Date.now()): Promise<PerformanceInputs> {
   const [posts, stats, pipeline] = await Promise.all([
     sbAll<PostRow>("internal", "social_posts?select=*&source=eq.sideshift&order=posted_at.desc.nullslast,id.asc"),
     loadStats(now),
     soft(sbGet<PipelineRef[]>("internal", "creative_creators?select=id,track,stage,avatar_url&limit=1000")),
   ]);
-  const snapshots = await loadSnapshots(trendPostIds(posts, now), now);
   const asOf: Record<string, string> = {};
   for (const s of stats ?? []) if (!asOf[s.source] || s.date > asOf[s.source]) asOf[s.source] = s.date;
+  return { posts, stats, pipeline: pipeline ?? [], asOf };
+}
+
+export async function loadCreatorPerformance(now = Date.now()): Promise<CreatorPerformancePayload> {
+  const { posts, stats, pipeline, asOf } = await loadPerformanceInputs(now);
+  const snapshots = await loadSnapshots(trendPostIds(posts, now), now);
   return {
-    creators: buildCreators({ now, posts, stats: stats ?? [], pipeline: pipeline ?? [], snapshots }),
+    creators: buildCreators({ now, posts, stats: stats ?? [], pipeline, snapshots }),
     asOf,
     rosterReady: stats != null,
     generatedAt: new Date(now).toISOString(),
@@ -121,7 +139,7 @@ interface SsContract {
   socialProfiles?: { platform?: string | null; handle?: string | null }[] | null;
 }
 
-async function ssAll<T>(path: string): Promise<T[]> {
+export async function ssAll<T>(path: string): Promise<T[]> {
   const out: T[] = [];
   for (let page = 1; page <= 30; page++) {
     const res = await fetch(`${SS_BASE}${path}${path.includes("?") ? "&" : "?"}limit=100&page=${page}`, {
