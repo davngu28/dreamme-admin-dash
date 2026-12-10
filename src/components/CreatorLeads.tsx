@@ -1,7 +1,8 @@
 "use client";
 
 /**
- * Creators tab: Instagram and TikTok accounts (1K-10K followers) that post GLP-1 content,
+ * Creator database (a view of the Creator Pipeline tab since Dec 10, 2026; it was the sidebar
+ * Creators tab before, and ?tab=creator-leads still opens it): Instagram and TikTok accounts (1K-10K followers) that post GLP-1 content,
  * to recruit for paid UGC. Found with Lightreel + ScrapeCreators Reels search,
  * every profile checked with ScrapeCreators (DreamMe\Claude tools\glp1-ig-creators).
  * Status and notes are the outreach tracker; everything else is from the last check.
@@ -109,7 +110,7 @@ function Row({ r, onChange }: { r: CreatorLead; onChange: (patch: { status?: Lea
   );
 }
 
-export function CreatorLeads() {
+export function CreatorLeads({ embedded = false }: { embedded?: boolean } = {}) {
   const [leads, setLeads] = React.useState<CreatorLead[] | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [type, setType] = React.useState<TypeFilter>("all");
@@ -185,11 +186,18 @@ export function CreatorLeads() {
 
   return (
     <div>
-      <PageHeader
-        eyebrow="Growth"
-        title="Creators"
-        subtitle="Instagram and TikTok accounts with 1K-10K followers that post GLP-1 content, ranked for paid UGC"
-      />
+      {embedded ? (
+        <p style={{ margin: "0 0 14px", font: "400 13.5px/1.55 var(--font-ui)", color: "var(--ink-2)", maxWidth: "70ch" }}>
+          Instagram and TikTok accounts with 1K-10K followers that post GLP-1 content, ranked for paid ads outreach.
+        </p>
+      ) : (
+        <PageHeader
+          eyebrow="Growth"
+          title="Creators"
+          subtitle="Instagram and TikTok accounts with 1K-10K followers that post GLP-1 content, ranked for paid UGC"
+        />
+      )}
+      {!leads && !error && <div aria-busy="true" style={{ height: 320, borderRadius: 16, background: "var(--bg-2)" }} />}
       {error && <ErrorBanner>{error}</ErrorBanner>}
       {leads && (
         <>
@@ -208,8 +216,9 @@ export function CreatorLeads() {
             <Segmented
               value={view}
               onChange={setView}
+              size={embedded ? "sm" : "md"}
               options={[
-                { value: "list", label: "All creators" },
+                { value: "list", label: embedded ? "Full list" : "All creators" },
                 { value: "messages", label: `Messages to send (${count(inMessageQueue)})` },
               ]}
             />
