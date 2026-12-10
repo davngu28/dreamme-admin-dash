@@ -22,6 +22,7 @@ import {
   type SubmissionRow,
   type TrackerWindow,
 } from "@/lib/creator-tracker";
+import { drawable } from "@/lib/creator-watch";
 
 const DAY = 86_400_000;
 
@@ -134,7 +135,8 @@ const unixIso = (v: unknown): string | null => {
   const n = num(v);
   return n && n > 0 ? new Date(n < 1e11 ? n * 1000 : n).toISOString() : null;
 };
-const first = (o: { url_list?: string[] } | undefined | null) => o?.url_list?.[0] ?? null;
+/** A cover the browser can draw: TikTok lists HEIC first and a JPEG copy after it. */
+const first = (o: { url_list?: string[] } | undefined | null) => drawable(o?.url_list);
 
 interface ScTikTok {
   aweme_detail?: {

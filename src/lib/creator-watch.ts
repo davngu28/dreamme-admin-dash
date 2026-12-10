@@ -125,12 +125,14 @@ export interface LikelyOurs {
 
 export function likelyOurs(caption: string | null | undefined, transcript: string | null | undefined): LikelyOurs {
   const spoken = transcriptText(transcript);
-  const found: string[] = [];
+  const said: string[] = [];
+  const written: string[] = [];
   for (const t of TERMS) {
-    if (t.re.test(spoken)) found.push(`says "${t.label}" in the video`);
-    else if (caption && t.re.test(caption)) found.push(`caption says "${t.label}"`);
+    if (t.re.test(spoken)) said.push(`"${t.label}"`);
+    else if (caption && t.re.test(caption)) written.push(`"${t.label}"`);
   }
-  return found.length ? { likely: true, reason: found.join("; ") } : { likely: false, reason: null };
+  const parts = [said.length ? `says ${said.join(" and ")} in the video` : null, written.length ? `caption says ${written.join(" and ")}` : null].filter(Boolean);
+  return parts.length ? { likely: true, reason: parts.join("; ") } : { likely: false, reason: null };
 }
 
 // ---------------------------------------------------------------------------
@@ -162,6 +164,15 @@ export interface FeedVideo {
   pinned: boolean;
 }
 
+/**
+ * The first image a browser can draw. TikTok lists HEIC covers first, which
+ * Chrome can't show, and a JPEG copy of the same cover later in the list.
+ */
+export function drawable(list: string[] | undefined | null): string | null {
+  if (!list?.length) return null;
+  return list.find((u) => /\.(jpe?g|webp|png)(\?|$)/i.test(u)) ?? list.find((u) => !/\.heic(\?|$)/i.test(u)) ?? null;
+}
+
 export function feedVideo(a: FeedItem, handle: string): FeedVideo | null {
   const id = a.aweme_id ? String(a.aweme_id) : "";
   if (!/^\d+$/.test(id)) return null;
@@ -175,7 +186,7 @@ export function feedVideo(a: FeedItem, handle: string): FeedVideo | null {
     url: `https://www.tiktok.com/@${author}/${isPhoto ? "photo" : "video"}/${id}`,
     caption: a.desc?.trim() || null,
     postedAt: Number.isFinite(t) && t > 0 ? new Date(t * 1000).toISOString() : null,
-    thumbnail: a.video?.cover?.url_list?.[0] ?? a.video?.origin_cover?.url_list?.[0] ?? a.image_post_info?.image_post_cover?.display_image?.url_list?.[0] ?? null,
+    thumbnail: drawable(a.video?.cover?.url_list) ?? drawable(a.video?.origin_cover?.url_list) ?? drawable(a.image_post_info?.image_post_cover?.display_image?.url_list),
     views: typeof views === "number" && Number.isFinite(views) ? views : null,
     isPhoto,
     pinned: !!a.is_top,

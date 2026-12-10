@@ -17,9 +17,13 @@ import { Card, ErrorBanner, InfoWell, SectionHeader, Segmented, SourceTag, StatS
 import { useIsMobile } from "@/lib/useIsMobile";
 import { pctChange, type Kpi, type TrackerCreator, type TrackerPost, type TrackerWindow } from "@/lib/creator-tracker";
 import type { TrackerPayload } from "@/lib/creator-tracker-data";
+import type { WatchPayload } from "@/lib/creator-watch-data";
+import { CreatorWatch } from "./CreatorWatch";
 import { EmptyState, GoToLink, fmtCompact, fmtMoney, fmtNum, relTime, shortDay } from "./shared";
 
 type WinKey = "d14" | "d30";
+/** /api/overview/creators also carries the "Is this ours?" list. */
+type CardPayload = TrackerPayload & { watch?: WatchPayload };
 const PLATFORM_LABEL: Record<string, string> = { tiktok: "TikTok", instagram: "Instagram", facebook: "Facebook", youtube: "YouTube" };
 const PLATFORM_SHORT: Record<string, string> = { tiktok: "TikTok", instagram: "IG", facebook: "FB", youtube: "YT" };
 const SOURCE_LABEL: Record<string, string> = { sideshift: "Sideshift", trybe: "Trybe", kora: "Kora", manual: "By hand" };
@@ -47,14 +51,14 @@ function freshness(asOf: Record<string, string>): string {
 
 export function CreatorsPanel({ onNavigate, refreshKey }: { onNavigate: (id: DashId) => void; refreshKey: number }) {
   const isMobile = useIsMobile();
-  const [data, setData] = React.useState<TrackerPayload | null>(null);
+  const [data, setData] = React.useState<CardPayload | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [win, setWin] = React.useState<WinKey>("d14");
 
   const load = React.useCallback(async () => {
     try {
       const res = await fetch("/api/overview/creators", { cache: "no-store" });
-      const body = (await res.json()) as ({ ok: true } & TrackerPayload) | { ok: false; error: string };
+      const body = (await res.json()) as ({ ok: true } & CardPayload) | { ok: false; error: string };
       if (!body.ok) throw new Error(body.error);
       setData(body);
       setError(null);
@@ -105,6 +109,7 @@ export function CreatorsPanel({ onNavigate, refreshKey }: { onNavigate: (id: Das
       </div>
       <CreatorTable creators={w.creators} days={w.days} isMobile={isMobile} onOpen={() => onNavigate("creator-performance")} />
       <TopPosts posts={w.topPosts} isMobile={isMobile} />
+      {data.watch && <CreatorWatch watch={data.watch} pickList={data.pickList} onChanged={load} isMobile={isMobile} />}
       <ManualPosts data={data} onChanged={load} isMobile={isMobile} />
     </section>
   );

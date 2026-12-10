@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   MAX_PAGES,
+  drawable,
   feedVideo,
   inStartWindow,
   likelyOurs,
@@ -47,7 +48,11 @@ describe("likelyOurs", () => {
 
   it("finds Sushi, and says where each term was found", () => {
     expect(likelyOurs("Meet Sushi 🍣", null)).toEqual({ likely: true, reason: 'caption says "Sushi"' });
-    expect(likelyOurs("DreamMe check-in", "and this little guy sushi cheers you on").reason).toBe('caption says "Dream Me"; says "Sushi" in the video');
+    expect(likelyOurs("DreamMe check-in", "and this little guy sushi cheers you on").reason).toBe('says "Sushi" in the video; caption says "Dream Me"');
+  });
+
+  it("names every term said, once", () => {
+    expect(likelyOurs(null, "a new app called Dream Me, and this little guy Sushi").reason).toBe('says "Dream Me" and "Sushi" in the video');
   });
 
   it("ignores words that only contain the terms", () => {
@@ -72,6 +77,18 @@ describe("start date", () => {
     expect(inStartWindow("2026-12-07T05:00:00.000Z", START)).toBe(true);
     expect(inStartWindow("2026-12-07T04:59:59.000Z", START)).toBe(false); // 11:59 pm Dec 6 in New York
     expect(inStartWindow(null, START)).toBe(false);
+  });
+});
+
+describe("drawable", () => {
+  it("prefers the JPEG copy of a HEIC cover", () => {
+    expect(drawable(["https://x/a.heic?x=1", "https://x/a.heic?x=1", "https://x/a.jpeg?x=1"])).toBe("https://x/a.jpeg?x=1");
+    expect(drawable(["https://x/a~tplv-origin.image?x=1"])).toBe("https://x/a~tplv-origin.image?x=1");
+    expect(drawable(["https://x/a.heic"])).toBeNull();
+    expect(drawable(undefined)).toBeNull();
+  });
+  it("is what a feed video stores", () => {
+    expect(feedVideo(item("113", "2026-12-08T12:00:00Z", { video: { cover: { url_list: ["https://x/c.heic", "https://x/c.jpeg"] } } }), "x")?.thumbnail).toBe("https://x/c.jpeg");
   });
 });
 
