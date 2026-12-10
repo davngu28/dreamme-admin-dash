@@ -159,7 +159,9 @@ function Candidate({ v, busy, onAnswer, isMobile }: { v: WatchVideo; busy: strin
         {v.likely_ours && (
           <div style={{ font: "600 12px/1.5 var(--font-ui)", color: "var(--success-text)", marginTop: 2 }}>Likely ours: {v.likely_reason ?? "mentions DreamMe"}</div>
         )}
-        {!v.likely_ours && !v.transcript_checked_at && <div style={{ ...small, marginTop: 2 }}>Transcript not read yet</div>}
+        {!v.likely_ours && (!v.transcript_checked_at || v.transcript_note) && (
+          <div style={{ ...small, marginTop: 2 }}>{v.transcript_checked_at ? v.transcript_note : "Transcript not read yet"}</div>
+        )}
         {isMobile && <div style={{ marginTop: 10 }}>{buttons}</div>}
       </div>
       {!isMobile && buttons}

@@ -12,13 +12,13 @@
  *   kept on the video); a link someone pasted by hand is never removed.
  */
 import { addManualPost, TrackerInputError } from "@/lib/creator-tracker-data";
-import { MissingTableError, sbDelete, sbGet, sbInsertIgnore, sbPatch } from "@/lib/revenue-plan/db";
+import { MissingTableError, mapLimit, sbAll, sbDelete, sbGet, sbInsertIgnore, sbPatch } from "@/lib/revenue-plan/db";
 import {
-  MAX_PAGES,
   MAX_TRANSCRIPTS,
   easternDay,
   likelyOurs,
   normalizeHandle,
+  pageBudget,
   planPage,
   recentDecisions,
   sortPending,
@@ -69,7 +69,12 @@ export interface PullResult {
  * ones as pending, refresh pending ones' views, then read each new video's
  * transcript once. Every failure is caught and reported, never thrown.
  */
-export async function pullWatchedAccounts(io: WatchIO, now = Date.now()): Promise<PullResult> {
+/** Transcript reads at once, and when to stop starting new ones (the cron function has 300 s for everything). */
+const TRANSCRIPT_CONCURRENCY = 3;
+const DEFAULT_BUDGET_MS = 100_000;
+
+export async function pullWatchedAccounts(io: WatchIO, now = Date.now(), budgetMs = DEFAULT_BUDGET_MS): Promise<PullResult> {
+  const started = Date.now();
   const out: PullResult = { accounts: 0, pages: 0, found: 0, transcripts: 0, flagged: 0, errors: [] };
   const accounts = await io.listAccounts();
   out.accounts = accounts.length;
@@ -78,22 +83,32 @@ export async function pullWatchedAccounts(io: WatchIO, now = Date.now()): Promis
   for (const acc of accounts) {
     try {
       const stored = await io.storedVideos(acc.id);
-      const seen = new Set(stored.map((s) => s.video_id));
+      const storedIds = new Set(stored.map((s) => s.video_id));
+      const taken = new Set<string>();
       // Left over from an earlier run's transcript cap.
       for (const s of stored) if (s.status === "pending" && !s.transcript_checked_at && !s.is_photo) queue.push({ handle: acc.handle, videoId: s.video_id, url: s.url, caption: s.caption });
 
       const fresh: FeedVideo[] = [];
       const known: FeedVideo[] = [];
       let cursor: string | null = null;
-      for (let page = 0; page < MAX_PAGES; page++) {
+      let reachedEnd = false;
+      const budget = pageBudget(stored.length, acc.last_checked_at, now);
+      for (let page = 0; page < budget; page++) {
         const feed = await io.fetchFeed(acc.handle, cursor);
         out.pages++;
-        const plan = planPage(feed.items, acc.handle, acc.start_at, seen);
+        const plan = planPage(feed.items, acc.handle, acc.start_at, storedIds, taken);
         fresh.push(...plan.fresh);
         known.push(...plan.known);
-        if (plan.done || !feed.hasMore || !feed.cursor) break;
+        if (plan.done || !feed.hasMore || !feed.cursor) {
+          reachedEnd = true;
+          break;
+        }
         cursor = feed.cursor;
       }
+      // Ran out of pages before reaching a stored video or the start date: older
+      // videos in between will never be asked about. Say so rather than hide it.
+      const gap = reachedEnd ? null : `read ${budget} pages without reaching the last stored video or the start date; older videos were skipped`;
+      if (gap) out.errors.push(`@${acc.handle}: ${gap}`);
 
       const nowIso = new Date(now).toISOString();
       await io.insertVideos(
@@ -129,7 +144,7 @@ export async function pullWatchedAccounts(io: WatchIO, now = Date.now()): Promis
           out.errors.push(`@${acc.handle} ${v.videoId}: ${(e as Error).message.slice(0, 120)}`);
         }
       }
-      await io.patchAccount(acc.id, { last_checked_at: nowIso, last_error: null });
+      await io.patchAccount(acc.id, { last_checked_at: nowIso, last_error: gap });
     } catch (e) {
       const msg = (e as Error).message.slice(0, 200);
       out.errors.push(`@${acc.handle}: ${msg}`);
@@ -142,8 +157,10 @@ export async function pullWatchedAccounts(io: WatchIO, now = Date.now()): Promis
   }
 
   // One transcript per new video, ever: a read that fails is noted, not retried.
+  // Past the time budget the rest wait, unread, for tomorrow's run.
   const unique = [...new Map(queue.map((q) => [q.videoId, q])).values()].slice(0, MAX_TRANSCRIPTS);
-  for (const q of unique) {
+  await mapLimit(unique, TRANSCRIPT_CONCURRENCY, async (q) => {
+    if (Date.now() - started > budgetMs) return;
     let fields: Record<string, unknown>;
     try {
       const t = await io.fetchTranscript(q.url);
@@ -161,7 +178,7 @@ export async function pullWatchedAccounts(io: WatchIO, now = Date.now()): Promis
     } catch (e) {
       out.errors.push(`save transcript ${q.videoId}: ${(e as Error).message.slice(0, 120)}`);
     }
-  }
+  });
   return out;
 }
 
@@ -299,14 +316,15 @@ async function sc(path: string, params: Record<string, string>): Promise<Respons
   return fetch(`${SC_BASE}${path}?${new URLSearchParams(params)}`, {
     headers: { "x-api-key": key },
     cache: "no-store",
-    signal: AbortSignal.timeout(25000),
+    signal: AbortSignal.timeout(20000),
   });
 }
 
 export const liveWatchIO: WatchIO = {
   listAccounts: () => sbGet<WatchAccountRow[]>("internal", `creator_watch_accounts?select=${ACCOUNT_COLS}&active=eq.true&limit=200`),
+  // Paged: PostgREST hands back at most 1000 rows a request.
   storedVideos: (accountId) =>
-    sbGet("internal", `creator_watch_videos?select=video_id,status,transcript_checked_at,caption,url,is_photo&account_id=eq.${accountId}&limit=5000`),
+    sbAll("internal", `creator_watch_videos?select=video_id,status,transcript_checked_at,caption,url,is_photo&account_id=eq.${accountId}&order=id.asc`),
   async fetchFeed(handle, cursor) {
     const params: Record<string, string> = { handle, sort_by: "latest" };
     if (cursor) params.max_cursor = cursor;

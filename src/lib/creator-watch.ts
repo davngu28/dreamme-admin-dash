@@ -205,26 +205,29 @@ export interface PagePlan {
 /**
  * Sort one page of a newest-first feed. Pinned videos sit at the top whatever
  * their age, so they are date-filtered like any other but never end the paging.
- * `seen` is every video id already stored for the account plus ones taken from
- * earlier pages this run; it is updated in place.
+ * `stored` is every video id stored for the account before this run: reaching
+ * one means everything older is stored too. `taken` collects this run's new
+ * ones across pages (updated in place) so a repeat is skipped, not a stop.
  */
-export function planPage(items: FeedItem[], handle: string, startAt: string, seen: Set<string>): PagePlan {
+export function planPage(items: FeedItem[], handle: string, startAt: string, stored: Set<string>, taken: Set<string> = new Set()): PagePlan {
   const fresh: FeedVideo[] = [];
   const known: FeedVideo[] = [];
   let done = false;
   for (const a of items) {
     const v = feedVideo(a, handle);
     if (!v || a.is_ad) continue;
-    if (seen.has(v.videoId)) {
+    if (stored.has(v.videoId)) {
       known.push(v);
       if (!v.pinned) done = true;
       continue;
     }
+    // Already taken this run (feeds repeat items across pages): skip, but keep paging.
+    if (taken.has(v.videoId)) continue;
     if (!inStartWindow(v.postedAt, startAt)) {
       if (!v.pinned) done = true;
       continue;
     }
-    seen.add(v.videoId);
+    taken.add(v.videoId);
     fresh.push(v);
   }
   return { fresh, known, done };
@@ -232,6 +235,15 @@ export function planPage(items: FeedItem[], handle: string, startAt: string, see
 
 /** Pages read per account per run. ~7 non-pinned videos a page; Ginger posts about 7 a day. */
 export const MAX_PAGES = 3;
+/** Pages allowed when catching up: a new account, or one not checked for STALE_DAYS. */
+export const BACKFILL_PAGES = 10;
+export const STALE_DAYS = 2;
+
+/** How many feed pages an account may use this run. */
+export function pageBudget(storedCount: number, lastCheckedAt: string | null, now: number): number {
+  const last = lastCheckedAt ? Date.parse(lastCheckedAt) : NaN;
+  return storedCount === 0 || Number.isNaN(last) || now - last > STALE_DAYS * DAY ? BACKFILL_PAGES : MAX_PAGES;
+}
 /** Transcripts read per run, across accounts; the rest wait for the next run. */
 export const MAX_TRANSCRIPTS = 30;
 

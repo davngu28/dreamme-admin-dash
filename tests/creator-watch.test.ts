@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  BACKFILL_PAGES,
   MAX_PAGES,
   drawable,
   feedVideo,
   inStartWindow,
   likelyOurs,
   normalizeHandle,
+  pageBudget,
   planPage,
   recentDecisions,
   sortPending,
@@ -135,6 +137,14 @@ describe("planPage", () => {
     expect(again.done).toBe(true);
   });
 
+  it("skips a video repeated from an earlier page this run without stopping", () => {
+    const taken = new Set<string>();
+    planPage([item("311", "2026-12-09T00:00:00Z")], "h", START, new Set(), taken);
+    const next = planPage([item("311", "2026-12-09T00:00:00Z"), item("310", "2026-12-08T00:00:00Z")], "h", START, new Set(), taken);
+    expect(next.fresh.map((v) => v.videoId)).toEqual(["310"]);
+    expect(next.done).toBe(false);
+  });
+
   it("skips ads", () => {
     expect(planPage([item("401", "2026-12-09T00:00:00Z", { is_ad: true })], "h", START, new Set()).fresh).toEqual([]);
   });
@@ -198,6 +208,15 @@ function fakeWatch(opts: {
   return { io, calls, statusOf };
 }
 
+describe("pageBudget", () => {
+  const now = Date.parse("2026-12-20T12:00:00Z");
+  it("allows a catch-up for a new or stale account, a few pages otherwise", () => {
+    expect(pageBudget(0, null, now)).toBe(BACKFILL_PAGES);
+    expect(pageBudget(40, "2026-12-15T12:00:00Z", now)).toBe(BACKFILL_PAGES);
+    expect(pageBudget(40, "2026-12-20T03:00:00Z", now)).toBe(MAX_PAGES);
+  });
+});
+
 describe("pullWatchedAccounts", () => {
   it("inserts new videos once, reads each one's transcript once, and flags the Dream Me one", async () => {
     const { io, calls } = fakeWatch({
@@ -244,10 +263,13 @@ describe("pullWatchedAccounts", () => {
     expect(calls.feed).toBe(1);
     expect(calls.patches.find((p) => p.videoId === "700")!.fields).toMatchObject({ views: 1000 });
 
-    const many = Array.from({ length: 6 }, (_, i) => [item(String(800 - i), "2026-12-09T00:00:00Z")]);
+    // A new account may catch up further, and says so when even that is not enough.
+    const many = Array.from({ length: BACKFILL_PAGES + 2 }, (_, i) => [item(String(800 - i), "2026-12-09T00:00:00Z")]);
     const capped = fakeWatch({ pages: many });
-    await pullWatchedAccounts(capped.io);
-    expect(capped.calls.feed).toBe(MAX_PAGES);
+    const r = await pullWatchedAccounts(capped.io);
+    expect(capped.calls.feed).toBe(BACKFILL_PAGES);
+    expect(r.errors[0]).toMatch(/older videos were skipped/);
+    expect(capped.calls.account[0].last_error).toMatch(/older videos were skipped/);
   });
 
   it("keeps going when a transcript or the feed fails, and records why", async () => {
@@ -261,6 +283,14 @@ describe("pullWatchedAccounts", () => {
     const r2 = await pullWatchedAccounts(down.io);
     expect(r2.errors).toEqual(["@sample_handle: ScrapeCreators profile 500"]);
     expect(down.calls.account[0]).toMatchObject({ last_error: "ScrapeCreators profile 500" });
+  });
+
+  it("leaves transcripts for tomorrow once the time budget is spent", async () => {
+    const { io, calls } = fakeWatch({ pages: [[item("961", "2026-12-09T00:00:00Z")]] });
+    const r = await pullWatchedAccounts(io, Date.now(), -1); // already past it
+    expect(r.found).toBe(1);
+    expect(calls.transcripts).toEqual([]);
+    expect(calls.inserted[0].transcript_checked_at).toBeNull(); // still queued
   });
 
   it("caption-only for photo posts", async () => {
