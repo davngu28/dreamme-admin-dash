@@ -147,7 +147,7 @@ function DailyChart({ w, height }: { w: TrackerWindow; height: number }) {
     <div>
       <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
         <div>
-          <div style={label}>Views gained per day</div>
+          <div style={label}>Views gained in these days</div>
           <div style={{ ...figure, fontSize: 24, marginTop: 4 }}>{known.length ? fmtNum(total) : "—"}</div>
         </div>
         <div style={{ ...small, fontVariantNumeric: "tabular-nums", minHeight: 18 }}>
