@@ -8,24 +8,33 @@
  * Rows are loaded by DreamMe\Claude tools\creative-pipeline; only the rating,
  * verdict and notes are edited here. The Applicants view (CreatorApplicants)
  * is the graded list of people waiting on an answer, and the Inbox view
- * (CreatorInbox) is who wrote to us last on Sideshift, Trybe and Kora. The Team
- * view (CreatorTeam) is who signed, how many videos they sent, and who is waiting.
+ * (CreatorInbox) is who wrote to us last on Sideshift, Trybe and Kora. The
+ * Creator database view (CreatorLeads) is the Instagram + TikTok list that used to
+ * be the sidebar Creators tab. Team moved the other way, to the sidebar Creators
+ * tab (CreatorsTab), next to the videos waiting on review.
  */
 
 import * as React from "react";
 import { PageHeader } from "./Shell";
 import { useToast } from "./ui";
 import { ErrorBanner, FilterPill, InfoWell, Segmented } from "./porcelain";
-import { BACKDROP, linkStyle, PLATFORM, ProfileLinks, SOURCE_LABEL, SourceAndProgram, STAGE_LABEL, VerdictBar, VideoTile, viewsLabel, type CreatorPatch } from "./creator-parts";
+import dynamic from "next/dynamic";
+import { ProfileLinks, SOURCE_LABEL, SourceAndProgram, STAGE_LABEL, VerdictBar, VideoTile, type CreatorPatch } from "./creator-parts";
 import { ApplicantRow, ApplicantsView } from "./CreatorApplicants";
 import { CreatorInbox } from "./CreatorInbox";
-import { CreatorTeam } from "./CreatorTeam";
+import { Viewer } from "./CreatorViewer";
 import { useIsMobile } from "@/lib/useIsMobile";
 import { useElementWidth } from "@/lib/useElementWidth";
 import type { PipelineCreator, Stage } from "@/lib/creative-pipeline";
 import { queueOrder, type QueueRun } from "@/lib/creator-queue";
 import { waitingCount, type InboxCheck, type InboxThread } from "@/lib/creator-inbox";
-import type { TeamCheck, TeamMember } from "@/lib/creator-team";
+import type { PipelineView } from "@/lib/creator-tabs";
+
+// The Instagram + TikTok database is big and only needed when its view is open.
+const CreatorLeads = dynamic(() => import("./CreatorLeads").then((m) => m.CreatorLeads), {
+  ssr: false,
+  loading: () => <div aria-busy="true" style={{ height: 320, borderRadius: 16, background: "var(--bg-2)" }} />,
+});
 
 const RATINGS = [10, 9, 8, 7, 6, 5, 4, 3, 2, 1];
 
@@ -41,57 +50,6 @@ function callState(c: PipelineCreator, now: number): { label: string; live: bool
   const mins = Math.round((start - now) / 60_000);
   if (mins < 60) return { label: `in ${mins} min`, live: false, done: false };
   return { label: `in ${Math.floor(mins / 60)}h ${mins % 60}m`, live: false, done: false };
-}
-
-function Viewer({ creator, index, onClose, onIndex }: { creator: PipelineCreator; index: number; onClose: () => void; onIndex: (i: number) => void }) {
-  const v = creator.videos[index];
-  const closeRef = React.useRef<HTMLButtonElement>(null);
-  React.useEffect(() => {
-    closeRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-      if (e.key === "ArrowRight" && index < creator.videos.length - 1) onIndex(index + 1);
-      if (e.key === "ArrowLeft" && index > 0) onIndex(index - 1);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [index, creator.videos.length, onClose, onIndex]);
-  if (!v) return null;
-  const btn: React.CSSProperties = { font: "600 12.5px var(--font-ui)", color: "var(--ink)", background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 10, padding: "7px 12px", cursor: "pointer" };
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={`${creator.name}, video ${index + 1} of ${creator.videos.length}`}
-      onClick={onClose}
-      style={{ position: "fixed", inset: 0, zIndex: 200, background: BACKDROP, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}
-    >
-      <div onClick={(e) => e.stopPropagation()} style={{ display: "flex", gap: 18, alignItems: "stretch", maxWidth: "min(860px, 100%)", maxHeight: "100%", flexWrap: "wrap", justifyContent: "center" }}>
-        <video
-          key={v.video_url || v.preview_url || index}
-          src={v.video_url || v.preview_url || undefined}
-          poster={v.thumbnail ?? undefined}
-          controls
-          autoPlay
-          playsInline
-          style={{ height: "min(82vh, 720px)", aspectRatio: "9 / 16", maxWidth: "100%", borderRadius: 16, background: "#000", display: "block" }}
-        />
-        <div style={{ width: 280, maxWidth: "100%", background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 16, padding: "16px 18px", display: "flex", flexDirection: "column", gap: 12, overflow: "auto" }}>
-          <div style={{ font: "650 15px var(--font-ui)", color: "var(--ink)" }}>{creator.name}</div>
-          <div style={{ font: "500 12px var(--font-ui)", color: "var(--ink-3)", fontVariantNumeric: "tabular-nums" }}>
-            {[viewsLabel(v), PLATFORM[v.platform]?.[1] ?? v.platform].filter(Boolean).join(" · ")}
-          </div>
-          {v.caption && <div style={{ font: "400 12.5px/1.55 var(--font-ui)", color: "var(--ink-2)", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{v.caption}</div>}
-          {v.link && v.platform !== "upload" && <a href={v.link} target="_blank" rel="noreferrer" style={linkStyle}>Open the post</a>}
-          <div style={{ marginTop: "auto", display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <button type="button" style={{ ...btn, opacity: index > 0 ? 1 : 0.4 }} disabled={index === 0} onClick={() => onIndex(index - 1)}>Previous</button>
-            <button type="button" style={{ ...btn, opacity: index < creator.videos.length - 1 ? 1 : 0.4 }} disabled={index >= creator.videos.length - 1} onClick={() => onIndex(index + 1)}>Next</button>
-            <button ref={closeRef} type="button" style={btn} onClick={onClose}>Close</button>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
 }
 
 function CreatorRow({
@@ -182,7 +140,7 @@ function CreatorRow({
   );
 }
 
-export function CreatorPipeline({ onInboxCount }: { onInboxCount?: (n: number) => void }) {
+export function CreatorPipeline({ onInboxCount, initialView }: { onInboxCount?: (n: number) => void; initialView?: PipelineView | null }) {
   const phone = useIsMobile();
   // Five view tabs need about 620px; the sidebar eats part of the window, so measure the page itself.
   const [rootRef, rootWidth] = useElementWidth<HTMLDivElement>();
@@ -190,31 +148,14 @@ export function CreatorPipeline({ onInboxCount }: { onInboxCount?: (n: number) =
   const [creators, setCreators] = React.useState<PipelineCreator[] | null>(null);
   const [queueRun, setQueueRun] = React.useState<QueueRun | null>(null);
   const [error, setError] = React.useState<string | null>(null);
-  const [view, setView] = React.useState("today");
+  const [view, setView] = React.useState<string>(initialView ?? "today");
   const [stage, setStage] = React.useState<Stage | "all">("all");
   const [source, setSource] = React.useState("all");
   const [now, setNow] = React.useState(() => Date.now());
   const [viewer, setViewer] = React.useState<{ id: string; index: number; applicant?: boolean } | null>(null);
   const [inbox, setInbox] = React.useState<{ threads: InboxThread[]; checks: InboxCheck[] } | null>(null);
   const [inboxError, setInboxError] = React.useState<string | null>(null);
-  const [team, setTeam] = React.useState<{ members: TeamMember[]; checks: TeamCheck[] } | null>(null);
-  const [teamError, setTeamError] = React.useState<string | null>(null);
   const toast = useToast();
-
-  React.useEffect(() => {
-    if (view !== "team" || team) return;
-    (async () => {
-      try {
-        const res = await fetch("/api/creator-team", { cache: "no-store" });
-        const j = await res.json();
-        if (!j.ok) throw new Error(j.error || `HTTP ${res.status}`);
-        setTeam({ members: j.members, checks: j.checks });
-        setTeamError(null);
-      } catch (e) {
-        setTeamError(e instanceof Error ? e.message : String(e));
-      }
-    })();
-  }, [view, team]);
 
   const loadInbox = React.useCallback(async () => {
     try {
@@ -285,23 +226,7 @@ export function CreatorPipeline({ onInboxCount }: { onInboxCount?: (n: number) =
     }
   };
 
-  const saveTeamNote = async (m: TeamMember, note: string | null) => {
-    const same = (x: TeamMember) => x.source === m.source && x.member_id === m.member_id && x.team === m.team;
-    const apply = (n: string | null) => setTeam((t) => t && { ...t, members: t.members.map((x) => (same(x) ? { ...x, note: n } : x)) });
-    apply(note);
-    try {
-      const res = await fetch("/api/creator-team", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source: m.source, member_id: m.member_id, team: m.team, note }) });
-      const j = await res.json().catch(() => ({}));
-      if (!j.ok) throw new Error(String(j.error ?? res.status));
-    } catch (e) {
-      apply(m.note);
-      console.error("creator-team note save failed", e);
-      toast(`Couldn't save the note for ${m.name}. Try again.`);
-    }
-  };
-
   const rows = creators ?? [];
-  const byId = new Map(rows.map((c) => [c.id, c]));
   const queue = queueOrder(rows);
   // Applicants who left the platform's list before anyone acted on them are history, not pipeline.
   const all = rows.filter((c) => !(c.queue_status === "gone" && !c.call_at && c.stage === "applied"));
@@ -338,9 +263,9 @@ export function CreatorPipeline({ onInboxCount }: { onInboxCount?: (n: number) =
               options={[
                 { value: "today", label: narrow ? "Calls" : `Calls today (${todays.length})` },
                 { value: "inbox", label: `Inbox${waiting == null ? "" : ` (${waiting})`}` },
-                { value: "team", label: "Team" },
                 { value: "applicants", label: narrow ? "Applicants" : `Applicants (${queue.filter((c) => c.stage === "applied" || c.stage === "call_booked").length})` },
                 { value: "all", label: narrow ? "All" : `All creators (${all.length})` },
+                { value: "database", label: narrow ? "Database" : "Creator database" },
               ]}
             />
             {view === "today" && todays.length > 0 && (
@@ -363,19 +288,8 @@ export function CreatorPipeline({ onInboxCount }: { onInboxCount?: (n: number) =
               ))}
             </div>
           )}
-          {view === "team" ? (
-            <CreatorTeam
-              members={team?.members ?? null}
-              checks={team?.checks ?? []}
-              error={teamError}
-              now={now}
-              act={{
-                card: (m) => (m.pipeline_id ? byId.get(m.pipeline_id) : undefined),
-                onOpenVideo: (c, index, applicant) => setViewer({ id: c.id, index, applicant }),
-                onNote: saveTeamNote,
-              }}
-            />
-          ) : view === "inbox" ? (
+          {view === "database" ? (
+            <CreatorLeads embedded />          ) : view === "inbox" ? (
             <CreatorInbox threads={inbox?.threads ?? null} checks={inbox?.checks ?? []} error={inboxError} now={now} onDone={markDone} />
           ) : view === "applicants" ? (
             <ApplicantsView queue={queue} run={queueRun} now={now} onPatch={patch} onOpenVideo={(c, index) => setViewer({ id: c.id, index, applicant: true })} />
