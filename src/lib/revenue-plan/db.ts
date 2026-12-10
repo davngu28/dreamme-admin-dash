@@ -95,6 +95,30 @@ export async function sbUpsert(table: string, rows: unknown[], onConflict: strin
   if (!res.ok) await fail(res, table);
 }
 
+/** Insert rows, skipping any that collide on `onConflict`; existing rows are never touched. */
+export async function sbInsertIgnore(table: string, rows: unknown[], onConflict: string): Promise<void> {
+  if (!rows.length) return;
+  const { url, headers } = target("internal");
+  const res = await fetch(`${url}/rest/v1/${table}?on_conflict=${onConflict}`, {
+    method: "POST",
+    headers: { ...headers, Prefer: "resolution=ignore-duplicates,return=minimal" },
+    body: JSON.stringify(rows),
+  });
+  if (!res.ok) await fail(res, table);
+}
+
+/** Update only the given fields on the rows the filter matches; returns how many matched. */
+export async function sbPatch(pathWithFilter: string, fields: Record<string, unknown>): Promise<number> {
+  const { url, headers } = target("internal");
+  const res = await fetch(`${url}/rest/v1/${pathWithFilter}`, {
+    method: "PATCH",
+    headers: { ...headers, Prefer: "return=representation" },
+    body: JSON.stringify(fields),
+  });
+  if (!res.ok) await fail(res, pathWithFilter);
+  return ((await res.json()) as unknown[]).length;
+}
+
 export async function sbDelete(pathWithFilter: string): Promise<void> {
   const { url, headers } = target("internal");
   const res = await fetch(`${url}/rest/v1/${pathWithFilter}`, { method: "DELETE", headers });

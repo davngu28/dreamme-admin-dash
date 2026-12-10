@@ -22,6 +22,8 @@ import type { SourcePost, ViewSource } from "@/lib/viewsources/types";
 import { withErrorReport } from "@/lib/errors/server-report";
 import { syncSideshiftRoster } from "@/lib/creator-performance-data";
 import { refreshManualPosts } from "@/lib/creator-tracker-data";
+import { liveWatchIO, pullWatchedAccounts } from "@/lib/creator-watch-data";
+import { MissingTableError } from "@/lib/revenue-plan/db";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -290,7 +292,20 @@ async function handleGET(req: Request) {
     errors.push(`manual posts: ${(e as Error).message.slice(0, 200)}`);
   }
 
-  return NextResponse.json({ ok: errors.length === 0, date: today, results, roster, manual, skipped, errors });
+  // Watched creator accounts (migration 0152): new videos become "Is this
+  // ours?" questions on the Overview. Last, after every snapshot is written, so
+  // a slow ScrapeCreators day can only cost these questions a day's delay;
+  // nothing here is counted until an admin answers Yes.
+  let watch: { accounts: number; pages: number; found: number; transcripts: number; flagged: number } | null = null;
+  try {
+    const r = await pullWatchedAccounts(liveWatchIO);
+    watch = { accounts: r.accounts, pages: r.pages, found: r.found, transcripts: r.transcripts, flagged: r.flagged };
+    errors.push(...r.errors.map((e) => `watch ${e}`));
+  } catch (e) {
+    if (!(e instanceof MissingTableError)) errors.push(`watch: ${(e as Error).message.slice(0, 200)}`);
+  }
+
+  return NextResponse.json({ ok: errors.length === 0, date: today, results, roster, watch, manual, skipped, errors });
 }
 
 export const GET = withErrorReport("/api/cron/sync-post-views", handleGET);
