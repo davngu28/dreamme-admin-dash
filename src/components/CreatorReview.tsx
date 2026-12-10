@@ -13,7 +13,7 @@ import { ErrorBanner, InfoWell, InitialsAvatar, hueFromName } from "./porcelain"
 import { linkStyle, SOURCE_LABEL } from "./creator-parts";
 import { useElementWidth } from "@/lib/useElementWidth";
 import {
-  DECIDED_LABEL, DECISION_LABEL, NOTE_MAX, SOURCE_DECISIONS, checkDecision, reviewQueue, reviewState, versionLabel,
+  DECIDED_LABEL, DECISION_LABEL, NOTE_MAX, SOURCE_DECISIONS, checkDecision, noCopyText, reviewQueue, reviewState, versionLabel,
   type Decision, type Submission,
 } from "@/lib/creator-review";
 import { waitLabel } from "@/lib/creator-team";
@@ -37,7 +37,7 @@ function Player({ s, width }: { s: Submission; width: number }) {
   if (!s.video_url) {
     return (
       <div style={{ width, aspectRatio: "9 / 16", borderRadius: 14, background: "var(--bg-2)", display: "flex", alignItems: "center", justifyContent: "center", padding: 14, textAlign: "center", font: "400 12.5px/1.5 var(--font-ui)", color: "var(--ink-3)" }}>
-        No copy saved yet. Open it on {label(s.source)}.
+        {noCopyText(s, label(s.source))}
       </div>
     );
   }

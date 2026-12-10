@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkDecision, reviewQueue, reviewState, versionLabel, withDecisions, type Submission } from "@/lib/creator-review";
+import { checkDecision, noCopyText, reviewQueue, reviewState, versionLabel, withDecisions, type Submission } from "@/lib/creator-review";
 import { resolveTabLink } from "@/lib/creator-tabs";
 import { teamGroup, type TeamMember } from "@/lib/creator-team";
 
@@ -106,5 +106,17 @@ describe("resolveTabLink", () => {
     expect(resolveTabLink("creator-pipeline", "inbox")).toEqual({ tab: "creator-pipeline", view: "inbox" });
     expect(resolveTabLink("overview", "team")).toEqual({ tab: "overview", view: null });
     expect(resolveTabLink(null, "team")).toEqual({ tab: null, view: null });
+  });
+});
+
+describe("noCopyText", () => {
+  it("tells Dan when a waiting video will show up", () => {
+    const t = noCopyText({ source: "kora", status: "pending" }, "Kora");
+    expect(t).toContain("next refresh");
+    expect(t).toContain("watch it on Kora");
+    expect(t).not.toMatch(/No copy saved yet/);
+  });
+  it("sends decided videos to the platform", () => {
+    expect(noCopyText({ source: "sideshift", status: "approved" }, "Sideshift")).toMatch(/^Watch this one on Sideshift\./);
   });
 });
