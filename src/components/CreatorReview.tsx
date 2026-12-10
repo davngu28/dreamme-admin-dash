@@ -183,7 +183,8 @@ function SubmissionRow({ s, now, stacked, onDecide }: { s: Submission; now: numb
           <div style={{ font: "400 13px/1.6 var(--font-ui)", color: "var(--ink-2)", background: "var(--bg-2)", borderRadius: 10, padding: "10px 12px", whiteSpace: "pre-wrap", maxWidth: "62ch" }}>{s.transcript}</div>
         )}
       </div>
-      <DecisionPanel key={`${s.decision ?? "none"}-${s.decided_at ?? ""}`} s={s} onDecide={onDecide} />
+      {/* No key: the typed note survives a decision and an Undo, so fixing a typo needs no retyping. */}
+      <DecisionPanel s={s} onDecide={onDecide} />
     </article>
   );
 }
