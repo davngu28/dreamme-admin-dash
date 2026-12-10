@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { computeEarnings, revshareWindowEnd, type RcEventRow } from "@/lib/clippers";
+import { computeEarnings, creatorEventsFilter, revshareWindowEnd, type RcEventRow } from "@/lib/clippers";
 
 const charge = (event_at: string, over: Partial<RcEventRow> = {}): RcEventRow => ({
   id: event_at, type: "RENEWAL", event_at, store: "APP_STORE", environment: "PRODUCTION",
@@ -87,6 +87,10 @@ describe("creator code on ingest", () => {
   });
   it("the code typed in the app wins over the offer name", async () => {
     expect(await ingest({ ...typed("testcode"), offer_code: "free-trial-7-days" })).toMatchObject({ creator_code: "TESTCODE", clipper_id: "clipper-1" });
+  });
+  it("an offer code stored before its clipper existed is still found for earnings", async () => {
+    expect(await ingest({ offer_code: "mia20" })).toMatchObject({ creator_code: null, offer_code: "mia20" });
+    expect(creatorEventsFilter("Mia20")).toBe('(creator_code.eq."MIA20",and(creator_code.is.null,offer_code.in.("MIA20","mia20")))');
   });
   it("a typed code is kept before its clipper exists, and when the lookup fails", async () => {
     expect(await ingest(typed("newcode"))).toMatchObject({ creator_code: "NEWCODE", clipper_id: null });

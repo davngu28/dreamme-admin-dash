@@ -157,6 +157,7 @@ export async function POST(req: Request) {
     ({ creatorCode, clipperId } = await resolveAttribution(ev));
   } catch {
     // Attribution lookup failure must not drop the event — store unattributed.
+    // The raw offer_code is stored too, and earnings also match on it.
     creatorCode = extractAppCode(ev);
     clipperId = null;
   }

@@ -407,6 +407,17 @@ export async function loadClipperBySlug(segment: string): Promise<ClipperRow | n
   return rows[0];
 }
 
+/**
+ * Every event that belongs to a code: the creator code on the row, or, when
+ * none was stored (the clipper was added later, or the lookup failed at
+ * ingest), an offer code that is this creator's code.
+ */
+export function creatorEventsFilter(code: string): string {
+  const upper = JSON.stringify(code.toUpperCase());
+  const lower = JSON.stringify(code.toLowerCase());
+  return `(creator_code.eq.${upper},and(creator_code.is.null,offer_code.in.(${upper},${lower})))`;
+}
+
 export async function loadClipperBundle(clipper: ClipperRow): Promise<ClipperBundle> {
   // Videos & payouts belong to this overlay row (clipper_id). Money, however,
   // is keyed on the referral CODE — rc_events may land before an overlay row
@@ -418,7 +429,7 @@ export async function loadClipperBundle(clipper: ClipperRow): Promise<ClipperBun
       `clipper_videos?clipper_id=eq.${clipper.id}&active=eq.true&order=posted_at.desc.nullslast,created_at.desc&limit=500`,
     ),
     sbGet<RcEventRow[]>(
-      `rc_events?creator_code=eq.${encodeURIComponent(code)}&order=event_at.asc&limit=10000`,
+      `rc_events?or=${encodeURIComponent(creatorEventsFilter(code))}&order=event_at.asc&limit=10000`,
     ),
     sbGet<ClipperPayoutRow[]>(
       `clipper_payouts?clipper_id=eq.${clipper.id}&order=paid_at.desc&limit=500`,
