@@ -8,7 +8,8 @@
  * Rows are loaded by DreamMe\Claude tools\creative-pipeline; only the rating,
  * verdict and notes are edited here. The Applicants view (CreatorApplicants)
  * is the graded list of people waiting on an answer, and the Inbox view
- * (CreatorInbox) is who wrote to us last on Sideshift, Trybe and Kora.
+ * (CreatorInbox) is who wrote to us last on Sideshift, Trybe and Kora. The Team
+ * view (CreatorTeam) is who signed, how many videos they sent, and who is waiting.
  */
 
 import * as React from "react";
@@ -18,10 +19,13 @@ import { ErrorBanner, FilterPill, InfoWell, Segmented } from "./porcelain";
 import { BACKDROP, linkStyle, PLATFORM, ProfileLinks, SOURCE_LABEL, SourceAndProgram, STAGE_LABEL, VerdictBar, VideoTile, viewsLabel, type CreatorPatch } from "./creator-parts";
 import { ApplicantRow, ApplicantsView } from "./CreatorApplicants";
 import { CreatorInbox } from "./CreatorInbox";
+import { CreatorTeam } from "./CreatorTeam";
 import { useIsMobile } from "@/lib/useIsMobile";
+import { useElementWidth } from "@/lib/useElementWidth";
 import type { PipelineCreator, Stage } from "@/lib/creative-pipeline";
 import { queueOrder, type QueueRun } from "@/lib/creator-queue";
 import { waitingCount, type InboxCheck, type InboxThread } from "@/lib/creator-inbox";
+import type { TeamCheck, TeamMember } from "@/lib/creator-team";
 
 const RATINGS = [10, 9, 8, 7, 6, 5, 4, 3, 2, 1];
 
@@ -180,6 +184,9 @@ function CreatorRow({
 
 export function CreatorPipeline({ onInboxCount }: { onInboxCount?: (n: number) => void }) {
   const phone = useIsMobile();
+  // Five view tabs need about 620px; the sidebar eats part of the window, so measure the page itself.
+  const [rootRef, rootWidth] = useElementWidth<HTMLDivElement>();
+  const narrow = phone || (rootWidth > 0 && rootWidth < 620);
   const [creators, setCreators] = React.useState<PipelineCreator[] | null>(null);
   const [queueRun, setQueueRun] = React.useState<QueueRun | null>(null);
   const [error, setError] = React.useState<string | null>(null);
@@ -190,7 +197,24 @@ export function CreatorPipeline({ onInboxCount }: { onInboxCount?: (n: number) =
   const [viewer, setViewer] = React.useState<{ id: string; index: number; applicant?: boolean } | null>(null);
   const [inbox, setInbox] = React.useState<{ threads: InboxThread[]; checks: InboxCheck[] } | null>(null);
   const [inboxError, setInboxError] = React.useState<string | null>(null);
+  const [team, setTeam] = React.useState<{ members: TeamMember[]; checks: TeamCheck[] } | null>(null);
+  const [teamError, setTeamError] = React.useState<string | null>(null);
   const toast = useToast();
+
+  React.useEffect(() => {
+    if (view !== "team" || team) return;
+    (async () => {
+      try {
+        const res = await fetch("/api/creator-team", { cache: "no-store" });
+        const j = await res.json();
+        if (!j.ok) throw new Error(j.error || `HTTP ${res.status}`);
+        setTeam({ members: j.members, checks: j.checks });
+        setTeamError(null);
+      } catch (e) {
+        setTeamError(e instanceof Error ? e.message : String(e));
+      }
+    })();
+  }, [view, team]);
 
   const loadInbox = React.useCallback(async () => {
     try {
@@ -277,7 +301,7 @@ export function CreatorPipeline({ onInboxCount }: { onInboxCount?: (n: number) =
   const loadedAt = all.reduce((m, c) => (c.loaded_at > m ? c.loaded_at : m), "");
 
   return (
-    <div>
+    <div ref={rootRef}>
       <PageHeader
         title="Creator Pipeline"
         subtitle="Every creator we're talking to about UGC or paid ad videos: where we found them, where they are, and what they make"
@@ -294,11 +318,13 @@ export function CreatorPipeline({ onInboxCount }: { onInboxCount?: (n: number) =
             <Segmented
               value={view}
               onChange={setView}
+              size={narrow ? "sm" : "md"}
               options={[
-                { value: "today", label: `${phone ? "Calls" : "Calls today"} (${todays.length})` },
+                { value: "today", label: narrow ? "Calls" : `Calls today (${todays.length})` },
                 { value: "inbox", label: `Inbox${waiting == null ? "" : ` (${waiting})`}` },
-                { value: "applicants", label: phone ? "Applicants" : `Applicants (${queue.filter((c) => c.stage === "applied" || c.stage === "call_booked").length})` },
-                { value: "all", label: phone ? "All" : `All creators (${all.length})` },
+                { value: "team", label: "Team" },
+                { value: "applicants", label: narrow ? "Applicants" : `Applicants (${queue.filter((c) => c.stage === "applied" || c.stage === "call_booked").length})` },
+                { value: "all", label: narrow ? "All" : `All creators (${all.length})` },
               ]}
             />
             {view === "today" && todays.length > 0 && (
@@ -321,7 +347,9 @@ export function CreatorPipeline({ onInboxCount }: { onInboxCount?: (n: number) =
               ))}
             </div>
           )}
-          {view === "inbox" ? (
+          {view === "team" ? (
+            <CreatorTeam members={team?.members ?? null} checks={team?.checks ?? []} error={teamError} now={now} />
+          ) : view === "inbox" ? (
             <CreatorInbox threads={inbox?.threads ?? null} checks={inbox?.checks ?? []} error={inboxError} now={now} onDone={markDone} />
           ) : view === "applicants" ? (
             <ApplicantsView queue={queue} run={queueRun} now={now} onPatch={patch} onOpenVideo={(c, index) => setViewer({ id: c.id, index, applicant: true })} />
