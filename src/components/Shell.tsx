@@ -45,7 +45,7 @@ export type DashId =
   | "backgrounds"
   | "integrations"
   | "clippers"
-  | "creator-leads"
+  | "creators"
   | "creator-pipeline"
   | "creator-performance"
   | "support"
@@ -90,10 +90,11 @@ export const NAV_ITEMS: NavItem[] = [
   { id: "stepdown", label: "Meta Switchback", icon: "Flask", status: "live", desc: "Meta holdout: spend vs plan, cost per extra trial", adminOnly: true },
   { id: "trial-emails", label: "Trial Emails", icon: "Send", status: "live", desc: "Day-0 and day-1 trialist emails, half held back", adminOnly: true },
   { id: "creatives", label: "Creatives", icon: "Image", status: "live", desc: "Meta ad performance + qualified CPA", adminOnly: true },
-  // adminOnly: creator contact details.
-  { id: "creator-leads", label: "Creators", icon: "UserOutline", status: "live", desc: "Instagram + TikTok GLP-1 creators (1K-10K) to recruit for paid UGC", adminOnly: true },
+  // adminOnly: creator names and their videos. Was "creator-leads" (the Instagram + TikTok database) until
+  // Dec 10, 2026; that is now a view of the Creator Pipeline and old links are sent there (src/lib/creator-tabs.ts).
+  { id: "creators", label: "Creators", icon: "UserOutline", status: "live", desc: "Videos creators sent you to review, and your paid ads and UGC team", adminOnly: true },
   // adminOnly: creator names and emails.
-  { id: "creator-pipeline", label: "Creator Pipeline", icon: "Film", status: "live", desc: "Today's creator calls, where each creator came from, and their videos", adminOnly: true },
+  { id: "creator-pipeline", label: "Creator Pipeline", icon: "Film", status: "live", desc: "Creator calls, applicants, inbox, and the Instagram + TikTok creator database", adminOnly: true },
   { id: "creator-performance", label: "Creator Performance", icon: "Trend", status: "live", desc: "How each creator's videos are doing across Sideshift, Trybe and Kora", adminOnly: true },
   { id: "roadmap", label: "Roadmap", icon: "Grid", status: "live", desc: "What we're building now, next and later", adminOnly: true, group: "Product" },
   { id: "requests", label: "Feature Requests", icon: "Flag", status: "live", desc: "User-submitted product asks", adminOnly: true },

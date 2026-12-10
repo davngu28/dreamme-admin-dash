@@ -13,6 +13,7 @@ import {
   type MobileTab,
 } from "./MobileTabBar";
 import { useIsMobile } from "@/lib/useIsMobile";
+import { resolveTabLink, type CreatorsView, type PipelineView } from "@/lib/creator-tabs";
 import { Overview } from "./Overview";
 import { ComingSoon } from "./ComingSoon";
 import { TweaksPanel, type Tweaks } from "./TweaksPanel";
@@ -44,7 +45,7 @@ const AsoTab = dynamic(() => import("./aso/AsoTab").then((m) => m.AsoTab), { ssr
 const CompetitorAdsTab = dynamic(() => import("./competitor-ads/CompetitorAdsTab").then((m) => m.CompetitorAdsTab), { ssr: false, loading: TabLoading });
 const AprilPlan = dynamic(() => import("./plan/AprilPlan").then((m) => m.AprilPlan), { ssr: false, loading: TabLoading });
 const Errors = dynamic(() => import("./errors/Errors").then((m) => m.Errors), { ssr: false, loading: TabLoading });
-const CreatorLeads = dynamic(() => import("./CreatorLeads").then((m) => m.CreatorLeads), { ssr: false, loading: TabLoading });
+const CreatorsTab = dynamic(() => import("./CreatorsTab").then((m) => m.CreatorsTab), { ssr: false, loading: TabLoading });
 const CreatorPerformance = dynamic(() => import("./CreatorPerformance").then((m) => m.CreatorPerformance), { ssr: false, loading: TabLoading });
 const CreatorPipeline = dynamic(() => import("./CreatorPipeline").then((m) => m.CreatorPipeline), { ssr: false, loading: TabLoading });
 const StoreReviews = dynamic(() => import("./StoreReviews").then((m) => m.StoreReviews), { ssr: false, loading: TabLoading });
@@ -85,6 +86,9 @@ export function App() {
   const [syncError, setSyncError] = React.useState<string | null>(null);
 
   const [current, setCurrent] = React.useState<DashId>("overview");
+  // The view inside a tab that a ?tab=&view= link asked for. Only the first screen uses it.
+  const [linkView, setLinkView] = React.useState<{ tab: string; view: string | null } | null>(null);
+  const viewFor = (tab: string) => (linkView?.tab === tab ? linkView.view : null);
   const [sidebarCollapsed, setSidebarCollapsed] = React.useState(false);
   const [tweaks, setTweaks] = React.useState<Tweaks>(TWEAK_DEFAULTS);
   const [tweaksOpen, setTweaksOpen] = React.useState(false);
@@ -98,6 +102,9 @@ export function App() {
   const [supportUnread, setSupportUnread] = React.useState(0);
   // Threads unanswered >24h: red "!" + Support Inbox pinned to the top.
   const [supportAttention, setSupportAttention] = React.useState(0);
+  // Creators waiting on a reply (Creator Pipeline, Inbox view).
+  const [creatorWaiting, setCreatorWaiting] = React.useState(0);
+  const [creatorReview, setCreatorReview] = React.useState(0);
 
   // Hydrate from storage after mount to avoid SSR/CSR mismatch
   React.useEffect(() => {
@@ -117,9 +124,13 @@ export function App() {
       // ?tab= still wins, so a link from elsewhere (a Trello ticket, a
       // bookmark) lands where it points. Validated against NAV_ITEMS — never
       // trust the param.
-      const urlTab = new URLSearchParams(window.location.search).get("tab");
-      if (urlTab && NAV_ITEMS.some((n) => n.id === urlTab)) {
-        setCurrent(urlTab as DashId);
+      // Moved tabs (old ?tab=creator-leads, the Pipeline's old Team view) are
+      // resolved first, so their old links still land on the right screen.
+      const params = new URLSearchParams(window.location.search);
+      const link = resolveTabLink(params.get("tab"), params.get("view"));
+      if (link.tab && NAV_ITEMS.some((n) => n.id === link.tab)) {
+        setCurrent(link.tab as DashId);
+        setLinkView({ tab: link.tab, view: link.view });
       }
       const savedTweaks = localStorage.getItem("dreamme.tweaks");
       if (savedTweaks) {
@@ -240,7 +251,7 @@ export function App() {
     };
   }, [authed, refresh]);
 
-  // Poll the support unread count for the sidebar badge (admin only).
+  // Poll the support unread and creator inbox counts for the sidebar badges (admin only).
   React.useEffect(() => {
     if (!authed || role !== "admin") return;
     let cancelled = false;
@@ -258,6 +269,11 @@ export function App() {
         if (!cancelled && body?.ok && typeof body.needsAttentionCount === "number") {
           setSupportAttention(body.needsAttentionCount);
         }
+      } catch {}
+      try {
+        const res = await fetch("/api/creator-inbox?countOnly=1", { cache: "no-store" });
+        const body = (await res.json().catch(() => null)) as { ok?: boolean; waiting?: number } | null;
+        if (!cancelled && body?.ok && typeof body.waiting === "number") setCreatorWaiting(body.waiting);
       } catch {}
     };
     poll();
@@ -441,10 +457,14 @@ export function App() {
       : <ComingSoon item={currentItem} />;
   } else if (current === "errors") {
     screen = role === "admin" ? <Errors /> : <ComingSoon item={currentItem} />;
-  } else if (current === "creator-leads") {
-    screen = role === "admin" ? <CreatorLeads /> : <ComingSoon item={currentItem} />;
+  } else if (current === "creators") {
+    screen = role === "admin"
+      ? <CreatorsTab initialView={viewFor("creators") as CreatorsView | null} onReviewCount={setCreatorReview} />
+      : <ComingSoon item={currentItem} />;
   } else if (current === "creator-pipeline") {
-    screen = role === "admin" ? <CreatorPipeline /> : <ComingSoon item={currentItem} />;
+    screen = role === "admin"
+      ? <CreatorPipeline onInboxCount={setCreatorWaiting} initialView={viewFor("creator-pipeline") as PipelineView | null} />
+      : <ComingSoon item={currentItem} />;
   } else if (current === "creator-performance") {
     screen = role === "admin" ? <CreatorPerformance /> : <ComingSoon item={currentItem} />;
   } else if (current === "reviews") {
@@ -474,7 +494,7 @@ export function App() {
         setViewAs={setViewAs}
         mobilePipelineMode={mobilePipelineMode}
         setMobilePipelineMode={setMobilePipelineMode}
-        badges={supportUnread > 0 ? { support: supportUnread } : undefined}
+        badges={{ support: supportUnread, "creator-pipeline": creatorWaiting, creators: creatorReview }}
         alerts={supportAttention > 0 ? { support: true } : undefined}
       >
         {screen}
