@@ -47,6 +47,7 @@ export type DashId =
   | "clippers"
   | "creators"
   | "creator-pipeline"
+  | "creator-performance"
   | "support"
   | "reviews";
 
@@ -94,6 +95,7 @@ export const NAV_ITEMS: NavItem[] = [
   { id: "creators", label: "Creators", icon: "UserOutline", status: "live", desc: "Videos creators sent you to review, and your paid ads and UGC team", adminOnly: true },
   // adminOnly: creator names and emails.
   { id: "creator-pipeline", label: "Creator Pipeline", icon: "Film", status: "live", desc: "Creator calls, applicants, inbox, and the Instagram + TikTok creator database", adminOnly: true },
+  { id: "creator-performance", label: "Creator Performance", icon: "Trend", status: "live", desc: "How each creator's videos are doing across Sideshift, Trybe and Kora", adminOnly: true },
   { id: "roadmap", label: "Roadmap", icon: "Grid", status: "live", desc: "What we're building now, next and later", adminOnly: true, group: "Product" },
   { id: "requests", label: "Feature Requests", icon: "Flag", status: "live", desc: "User-submitted product asks", adminOnly: true },
   { id: "experiments", label: "Experiments", icon: "Flask", status: "live", desc: "Every test and shipped change: hypothesis, result, decision", adminOnly: true },
