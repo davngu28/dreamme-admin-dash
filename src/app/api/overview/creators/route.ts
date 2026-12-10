@@ -5,7 +5,8 @@
  * names and pay, so it is admin-only (the Overview payload is not), it is not
  * written to the shared dad_cache, and adding a link can reload just this card.
  *
- *   GET                              -> the card, both windows
+ *   GET                              -> the card, both windows, plus the
+ *                                       "Is this ours?" list (watch, 0152)
  *   POST   { url, creatorId, creatorName } -> track a post by hand
  *   DELETE ?id=<uuid>                -> stop tracking it
  */
@@ -13,6 +14,7 @@ import { NextResponse } from "next/server";
 import { checkAdminAuth } from "@/lib/auth-ingest";
 import { internalConfigured } from "@/lib/revenue-plan/db";
 import { TrackerInputError, addManualPost, loadCreatorTracker, removeManualPost } from "@/lib/creator-tracker-data";
+import { loadWatch } from "@/lib/creator-watch-data";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -34,7 +36,12 @@ export async function GET(req: Request) {
   const denied = guard(req);
   if (denied) return denied;
   try {
-    return NextResponse.json({ ok: true, ...(await loadCreatorTracker()) });
+    const [tracker, watch] = await Promise.all([
+      loadCreatorTracker(),
+      // The question list failing must not cost the rest of the card.
+      loadWatch().catch((e: unknown) => ({ ready: false, accounts: [], pending: [], decided: [], error: e instanceof Error ? e.message.slice(0, 160) : String(e) })),
+    ]);
+    return NextResponse.json({ ok: true, ...tracker, watch });
   } catch (e) {
     return failed(e);
   }

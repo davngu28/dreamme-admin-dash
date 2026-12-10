@@ -22,6 +22,8 @@ import type { SourcePost, ViewSource } from "@/lib/viewsources/types";
 import { withErrorReport } from "@/lib/errors/server-report";
 import { syncSideshiftRoster } from "@/lib/creator-performance-data";
 import { refreshManualPosts } from "@/lib/creator-tracker-data";
+import { liveWatchIO, pullWatchedAccounts } from "@/lib/creator-watch-data";
+import { MissingTableError } from "@/lib/revenue-plan/db";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -279,6 +281,18 @@ async function handleGET(req: Request) {
     errors.push(`sideshift roster: ${(e as Error).message.slice(0, 200)}`);
   }
 
+  // Watched creator accounts (migration 0152): new videos become "Is this
+  // ours?" questions on the Overview. Before the hand-added refresh, on its
+  // own: nothing here is counted until an admin answers Yes.
+  let watch: { accounts: number; pages: number; found: number; transcripts: number; flagged: number } | null = null;
+  try {
+    const r = await pullWatchedAccounts(liveWatchIO);
+    watch = { accounts: r.accounts, pages: r.pages, found: r.found, transcripts: r.transcripts, flagged: r.flagged };
+    errors.push(...r.errors.map((e) => `watch ${e}`));
+  } catch (e) {
+    if (!(e instanceof MissingTableError)) errors.push(`watch: ${(e as Error).message.slice(0, 200)}`);
+  }
+
   // Posts added by hand on the Overview (migration 0151). Last, and on its own:
   // a ScrapeCreators failure here costs only these posts' numbers.
   let manual: { posts: number; updated: number } | null = null;
@@ -290,7 +304,7 @@ async function handleGET(req: Request) {
     errors.push(`manual posts: ${(e as Error).message.slice(0, 200)}`);
   }
 
-  return NextResponse.json({ ok: errors.length === 0, date: today, results, roster, manual, skipped, errors });
+  return NextResponse.json({ ok: errors.length === 0, date: today, results, roster, watch, manual, skipped, errors });
 }
 
 export const GET = withErrorReport("/api/cron/sync-post-views", handleGET);
